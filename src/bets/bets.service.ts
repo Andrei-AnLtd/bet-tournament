@@ -4,6 +4,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
 import type { Config } from '../config/config.js';
 import { CURRENCY_RATES, type CurrencyRates } from '../config/currency-rates.js';
+import { runInTransaction } from '../database/transaction.js';
 import {
   BET_SETTLED,
   InvalidEventError,
@@ -49,7 +50,7 @@ export class BetsService {
       throw new InvalidEventError(`Win amount is too large: ${bet.winAmount} ${bet.currency}`);
     }
 
-    await this.dataSource.transaction(async (tx) => {
+    await runInTransaction(this.dataSource, async (tx) => {
       // The primary key decides whether the bet is new or a duplicate, even if events arrive at the same time.
       const inserted: unknown[] = await tx.query(
         `INSERT INTO bets
@@ -87,7 +88,7 @@ export class BetsService {
   }
 
   private async rollback({ betId }: BetRollback): Promise<void> {
-    await this.dataSource.transaction(async (tx) => {
+    await runInTransaction(this.dataSource, async (tx) => {
       // One query covers all cases:
       //   no bet yet       - remember the rollback, a bet settled later will earn nothing;
       //   bet is settled   - cancel it and find out how many points to remove and from whom;

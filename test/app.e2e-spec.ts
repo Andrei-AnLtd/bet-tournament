@@ -1,13 +1,15 @@
-import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
+import { AmqpConnectionManager, type AmqpConnection } from '@golevelup/nestjs-rabbitmq';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { connect as connectRabbit } from 'amqplib';
 import request from 'supertest';
-import { EntityManager, type DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { inject, vi } from 'vitest';
 import { BET_ROLLBACK, BET_SETTLED } from '../src/bets/bet-event.js';
 import { BetsService } from '../src/bets/bets.service.js';
+import { DeadLetterQueue } from '../src/bets/dead-letter-queue.js';
 import { BETS_EXCHANGE, BETS_QUEUE, DEAD_LETTER_QUEUE } from '../src/bets/topology.js';
+import { CURRENCY_RATES } from '../src/config/currency-rates.js';
 import { LeaderboardService } from '../src/leaderboard/leaderboard.service.js';
 import {
   clean,
@@ -16,6 +18,7 @@ import {
   expectScoresMatchBets,
   setReadOnly,
 } from './support/database.js';
+import { setMemoryAlarm } from './support/memory-alarm.js';
 import { TcpProxy } from './support/tcp-proxy.js';
 
 let app: INestApplication;
@@ -42,7 +45,7 @@ beforeAll(async () => {
     imports: [AppModule],
   }).compile();
   app = await module.createNestApplication().init();
-  rabbit = app.get(AmqpConnection);
+  rabbit = app.get(AmqpConnectionManager).getConnection('default')!;
 });
 beforeEach(async () => {
   await clean(db);
@@ -188,6 +191,28 @@ it('read-only database: events wait instead of going to the dead-letter queue', 
   await eventually(async () => expect(await score()).toBe(40));
 });
 
+it.each([
+  ['several failures in a row', (request: number) => request <= 5],
+  ['every other request fails', (request: number) => request % 2 === 1 && request < 10],
+])('no free database connections, %s: the event waits in the queue', async (_name, fails) => {
+  const pool = app.get(DataSource).driver as unknown as {
+    master: { connect: (callback: (...result: unknown[]) => void) => void };
+  };
+  const connectToPool = pool.master.connect.bind(pool.master);
+  let requests = 0;
+  vi.spyOn(pool.master, 'connect').mockImplementation((callback) => {
+    if (fails(++requests)) {
+      callback(new Error('sorry, too many clients already'));
+    } else {
+      connectToPool(callback);
+    }
+  });
+  await publish(BET_SETTLED, settled('b1', '25'));
+
+  await eventually(async () => expect(await score()).toBe(25));
+  expect(await deadLetterCount()).toBe(0);
+});
+
 it('database hangs in the middle of a write: the leaderboard returns an error, no points are lost', async () => {
   await player(); // opens a connection in advance, so that it hangs rather than a new connection attempt
   const manager = EntityManager.prototype as unknown as {
@@ -283,6 +308,75 @@ it('a deleted dead-letter queue is created again and keeps the event', async () 
     expect((await channel.checkQueue(DEAD_LETTER_QUEUE)).messageCount).toBe(1);
   });
   await connection.close();
+});
+
+it('an event moved back from the dead-letter queue is processed', async () => {
+  await publish(BET_SETTLED, { ...settled('b1', '100'), currency: 'CHF' });
+  const { content, properties } = await takeDeadLetter();
+  const rates: Map<string, string> = app.get(CURRENCY_RATES);
+  rates.set('CHF', '1.25');
+
+  // "Move messages" in the RabbitMQ interface keeps the properties but replaces the routing key.
+  const { type, headers } = properties;
+  rabbit.channel.sendToQueue(BETS_QUEUE, content, { type, headers });
+  await eventually(async () => expect(await score()).toBe(125));
+  rates.delete('CHF');
+});
+
+it('a failing dead-letter queue: the event is retried with a pause and is not lost', async () => {
+  const add = vi.spyOn(DeadLetterQueue.prototype, 'add').mockRejectedValue(new Error('full'));
+  await publish(BET_SETTLED, Buffer.from('{oops'));
+  await new Promise((resolve) => setTimeout(resolve, 3500));
+  expect(add.mock.calls.length).toBeGreaterThan(1);
+  expect(add.mock.calls.length).toBeLessThan(6);
+
+  add.mockRestore();
+  await takeDeadLetter();
+});
+
+it('RabbitMQ is out of memory: an invalid event does not stop the others', async () => {
+  let release = () => {};
+  const alarmIsOn = new Promise<void>((resolve) => (release = resolve));
+  const bets = app.get(BetsService);
+  const handle = bets.handle.bind(bets);
+  vi.spyOn(BetsService.prototype, 'handle').mockImplementation(async (event) => {
+    await alarmIsOn;
+    await handle(event);
+  });
+  // The first 10 events are being processed, so the invalid one waits in the queue until the alarm.
+  for (let i = 0; i < 10; i++) await publish(BET_SETTLED, settled(`b${i}`, '2'));
+  await publish(BET_SETTLED, Buffer.from('{oops'));
+  for (let i = 10; i < 50; i++) await publish(BET_SETTLED, settled(`b${i}`, '2'));
+
+  await setMemoryAlarm(true);
+  try {
+    release();
+    await eventually(async () => expect(await score()).toBe(100));
+  } finally {
+    await setMemoryAlarm(false);
+  }
+  await takeDeadLetter();
+});
+
+describe('health', () => {
+  const health = async () => (await request(app.getHttpServer()).get('/health')).status;
+
+  it('is fine while bets can be processed', async () => {
+    await eventually(async () => expect(await health()).toBe(200));
+  });
+
+  it.each([
+    ['RabbitMQ', () => rabbitProxy],
+    ['the database', () => proxy],
+  ])('reports that %s is unavailable and recovers', async (_name, getProxy) => {
+    await getProxy().stop();
+    try {
+      await eventually(async () => expect(await health()).toBe(503));
+    } finally {
+      await getProxy().start();
+    }
+    await eventually(async () => expect(await health()).toBe(200));
+  });
 });
 
 // Must be the last test in the file: it stops the application.

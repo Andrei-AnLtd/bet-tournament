@@ -6,6 +6,7 @@ declare module 'vitest' {
   export interface ProvidedContext {
     postgresUrl: string;
     rabbitmqUrl: string;
+    rabbitmqContainerId: string;
   }
 }
 
@@ -20,6 +21,7 @@ export default async function setup(project: TestProject) {
   ]);
   project.provide('postgresUrl', viaIpv4(postgres.getConnectionUri()));
   project.provide('rabbitmqUrl', viaIpv4(rabbitmq.getAmqpUrl()));
+  project.provide('rabbitmqContainerId', rabbitmq.getId());
 
   return () => Promise.all([postgres.stop(), rabbitmq.stop()]);
 }

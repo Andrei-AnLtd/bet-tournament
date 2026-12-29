@@ -106,6 +106,10 @@ it.each(['игрок', 'José', '玩家'])('finds a player with a non-Latin id: 
   expect((await get(header)).player).toEqual({ position: 1, playerId, points: 10 });
 });
 
+it('forbids caching: the answer depends on the player', async () => {
+  await request(app.getHttpServer()).get('/leaderboard').expect('Cache-Control', 'no-store');
+});
+
 it('a player without points and an unknown player have no position', async () => {
   await db.query(`INSERT INTO player_scores VALUES ('zero', 0, NULL)`);
   expect(await get('zero')).toEqual({

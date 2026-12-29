@@ -1,5 +1,5 @@
-import { QueryFailedError } from 'typeorm';
-import { isDatabaseFault, isInvalidData } from './errors.js';
+import { QueryFailedError, QueryRunnerAlreadyReleasedError } from 'typeorm';
+import { isDatabaseFault, isInvalidData, NoConnectionError } from './errors.js';
 
 const queryError = (code?: string) =>
   new QueryFailedError('', [], Object.assign(new Error('failure'), { code }));
@@ -14,6 +14,13 @@ describe('database errors', () => {
   ])('database fault: %s', (_name, code) => {
     expect(isDatabaseFault(queryError(code))).toBe(true);
     expect(isInvalidData(queryError(code))).toBe(false);
+  });
+
+  it.each([
+    ['no free connections', new NoConnectionError('sorry, too many clients already')],
+    ['connection lost between two queries', new QueryRunnerAlreadyReleasedError()],
+  ])('database fault: %s', (_name, error) => {
+    expect(isDatabaseFault(error)).toBe(true);
   });
 
   it('invalid data: a date that does not exist', () => {

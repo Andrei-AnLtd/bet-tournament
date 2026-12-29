@@ -1,3 +1,4 @@
+import type { ConsumeMessage } from 'amqplib';
 import { Decimal } from 'decimal.js';
 import { z } from 'zod';
 import { idSchema } from '../common/id.js';
@@ -36,15 +37,27 @@ export class InvalidEventError extends Error {
   override name = 'InvalidEventError';
 }
 
-/** The event type is passed in the routing key, the body matches the schema from the task exactly. */
-export function parseBetEvent(routingKey: string, content: Buffer): BetEvent {
-  switch (routingKey) {
+/**
+ * The event type is passed in the routing key, the body matches the schema from the task exactly.
+ *
+ * When an event is moved back from the dead-letter queue, RabbitMQ replaces the routing key with the queue
+ * name. In that case the type comes from the message properties, where the service saved it.
+ */
+export function getEventType({ fields, properties }: ConsumeMessage): string {
+  const known: unknown[] = [BET_SETTLED, BET_ROLLBACK];
+  return !known.includes(fields.routingKey) && known.includes(properties.type)
+    ? properties.type
+    : fields.routingKey;
+}
+
+export function parseBetEvent(type: string, content: Buffer): BetEvent {
+  switch (type) {
     case BET_SETTLED:
       return { type: BET_SETTLED, data: parse(settledSchema, content) };
     case BET_ROLLBACK:
       return { type: BET_ROLLBACK, data: parse(rollbackSchema, content) };
     default:
-      throw new InvalidEventError(`Unknown event type: ${routingKey}`);
+      throw new InvalidEventError(`Unknown event type: ${type}`);
   }
 }
 

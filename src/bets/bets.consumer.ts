@@ -1,13 +1,18 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { AmqpConnection, Nack, RabbitSubscribe } from '@golevelup/nestjs-rabbitmq';
+import { Nack, RabbitSubscribe } from '@golevelup/nestjs-rabbitmq';
 import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
-import { InjectDataSource } from '@nestjs/typeorm';
 import type { ConsumeMessage } from 'amqplib';
-import type { DataSource } from 'typeorm';
 import { isDatabaseFault, isInvalidData } from '../database/errors.js';
-import { BET_ROLLBACK, BET_SETTLED, InvalidEventError, parseBetEvent } from './bet-event.js';
+import {
+  BET_ROLLBACK,
+  BET_SETTLED,
+  getEventType,
+  InvalidEventError,
+  parseBetEvent,
+} from './bet-event.js';
 import { BetsService } from './bets.service.js';
-import { BETS_EXCHANGE, BETS_QUEUE, DEAD_LETTER_EXCHANGE, DEAD_LETTER_QUEUE } from './topology.js';
+import { DeadLetterQueue } from './dead-letter-queue.js';
+import { BETS_EXCHANGE, BETS_QUEUE } from './topology.js';
 
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 1000;
@@ -26,8 +31,7 @@ export class BetsConsumer implements OnModuleDestroy {
 
   constructor(
     private readonly bets: BetsService,
-    private readonly rabbit: AmqpConnection,
-    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly deadLetters: DeadLetterQueue,
   ) {}
 
   onModuleDestroy(): void {
@@ -43,23 +47,23 @@ export class BetsConsumer implements OnModuleDestroy {
     deserializer: (content) => content,
   })
   async onMessage(content: Buffer, message: ConsumeMessage): Promise<Nack | void> {
+    const type = getEventType(message);
     for (let attempt = 1; ; attempt++) {
       try {
-        await this.bets.handle(parseBetEvent(message.fields.routingKey, content));
+        await this.bets.handle(parseBetEvent(type, content));
         return;
       } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
+        const reason = getReason(error);
 
         if (error instanceof InvalidEventError || isInvalidData(error)) {
-          return this.moveToDeadLetter(message, reason);
+          return this.moveToDeadLetter(type, content, reason);
         }
-        if (isDatabaseFault(error) || !(await this.isDatabaseAvailable())) {
+        if (isDatabaseFault(error)) {
           this.logger.warn(`Database is failing, the event will return to the queue: ${reason}`);
-          await this.pause();
-          return new Nack(true);
+          return this.returnToQueue();
         }
         if (attempt === MAX_ATTEMPTS) {
-          return this.moveToDeadLetter(message, reason);
+          return this.moveToDeadLetter(type, content, reason);
         }
         this.logger.warn(`Attempt ${attempt} of ${MAX_ATTEMPTS} failed: ${reason}`);
         await this.pause();
@@ -70,28 +74,26 @@ export class BetsConsumer implements OnModuleDestroy {
     }
   }
 
-  private async moveToDeadLetter(message: ConsumeMessage, reason: string): Promise<void> {
-    // RabbitMQ confirms a message even if no queue receives it, so make sure the queue still exists.
-    await this.rabbit.channel.assertQueue(DEAD_LETTER_QUEUE, { durable: true });
-    await this.rabbit.channel.bindQueue(DEAD_LETTER_QUEUE, DEAD_LETTER_EXCHANGE, '');
-
-    // publish waits for the broker to confirm, and only then is the original message removed from the queue.
-    await this.rabbit.publish(DEAD_LETTER_EXCHANGE, message.fields.routingKey, message.content, {
-      persistent: true,
-      headers: { 'x-error': reason.slice(0, 1000) },
-    });
-    this.logger.error(
-      `Event ${message.fields.routingKey} moved to the dead-letter queue: ${reason}`,
-    );
+  private async moveToDeadLetter(
+    type: string,
+    content: Buffer,
+    reason: string,
+  ): Promise<Nack | void> {
+    try {
+      await this.deadLetters.add(type, content, reason);
+      this.logger.error(`Event ${type} moved to the dead-letter queue: ${reason}`);
+    } catch (error) {
+      this.logger.error(
+        `Dead-letter queue is failing, the event will return to the queue: ${getReason(error)}`,
+      );
+      return this.returnToQueue();
+    }
   }
 
-  private async isDatabaseAvailable(): Promise<boolean> {
-    try {
-      await this.dataSource.query('SELECT 1');
-      return true;
-    } catch {
-      return false;
-    }
+  /** RabbitMQ delivers a returned event again at once, so without the pause it would spin in a loop. */
+  private async returnToQueue(): Promise<Nack> {
+    await this.pause();
+    return new Nack(true);
   }
 
   /** The pause is interrupted on shutdown so that it does not delay it. */
@@ -100,4 +102,8 @@ export class BetsConsumer implements OnModuleDestroy {
       signal: this.shutdown.signal,
     }).catch(() => undefined);
   }
+}
+
+function getReason(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

@@ -1,4 +1,11 @@
-import { BET_ROLLBACK, BET_SETTLED, InvalidEventError, parseBetEvent } from './bet-event.js';
+import type { ConsumeMessage } from 'amqplib';
+import {
+  BET_ROLLBACK,
+  BET_SETTLED,
+  getEventType,
+  InvalidEventError,
+  parseBetEvent,
+} from './bet-event.js';
 
 const valid = {
   betId: 'bet-1',
@@ -70,5 +77,17 @@ describe('parseBetEvent', () => {
   it('needs only betId for a rollback', () => {
     const event = parseBetEvent(BET_ROLLBACK, Buffer.from('{"betId":"bet-1"}'));
     expect(event).toEqual({ type: BET_ROLLBACK, data: { betId: 'bet-1' } });
+  });
+});
+
+describe('getEventType', () => {
+  it.each([
+    ['routing key', BET_SETTLED, undefined, BET_SETTLED],
+    ['routing key is more important than the property', BET_SETTLED, BET_ROLLBACK, BET_SETTLED],
+    ['moved back from the dead-letter queue', 'some.queue', BET_ROLLBACK, BET_ROLLBACK],
+    ['unknown everywhere', 'some.queue', 'other', 'some.queue'],
+  ])('%s', (_name, routingKey, type, expected) => {
+    const message = { fields: { routingKey }, properties: { type } } as unknown as ConsumeMessage;
+    expect(getEventType(message)).toBe(expected);
   });
 });

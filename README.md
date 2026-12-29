@@ -60,6 +60,14 @@ curl -H "X-Player-Id: alice" http://localhost:3000/leaderboard
 - У игрока без очков `position` равен `null`. Без заголовка весь `player` равен `null`.
 - `X-Player-Id` передаётся в UTF-8. Пустой или длиннее 128 символов: `400`.
 
+### `GET /health`
+
+Отвечает `200`, если сервис может обрабатывать ставки, и `503`, если недоступна база или RabbitMQ:
+
+```json
+{ "database": true, "rabbitmq": false }
+```
+
 ## События
 
 Exchange `bets` (topic). Тип события передаётся в routing key: `bet.settled` или `bet.rollback`.
@@ -78,6 +86,16 @@ Exchange `bets` (topic). Тип события передаётся в routing k
 Для `bet.rollback` обязателен только `betId`.
 
 События, которые не удалось обработать, лежат в очереди `tournament.bet-events.dead-letter`, причина записана в заголовке `x-error`.
+
+### Как вернуть событие из очереди ошибок
+
+Например, пришла ставка в новой валюте. Добавьте курс, пересоберите образ и включите в RabbitMQ перенос сообщений:
+
+```bash
+docker compose exec rabbitmq rabbitmq-plugins enable rabbitmq_shovel rabbitmq_shovel_management
+```
+
+Затем в [управлении RabbitMQ](http://localhost:15672) откройте очередь `tournament.bet-events.dead-letter`, раздел Move messages, и укажите очередь `tournament.bet-events`. Перенесутся все события сразу. Те, что по-прежнему с ошибкой, вернутся в очередь ошибок.
 
 ## Настройки
 

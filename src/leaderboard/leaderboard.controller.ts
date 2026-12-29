@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, Headers } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Header, Headers } from '@nestjs/common';
 import { idSchema } from '../common/id.js';
 import { LeaderboardService, type Leaderboard } from './leaderboard.service.js';
 
@@ -6,6 +6,8 @@ import { LeaderboardService, type Leaderboard } from './leaderboard.service.js';
 export class LeaderboardController {
   constructor(private readonly leaderboard: LeaderboardService) {}
 
+  // The answer depends on X-Player-Id: a cache in front of the service must not give it to another player.
+  @Header('Cache-Control', 'no-store')
   @Get()
   getLeaderboard(@Headers('x-player-id') header?: string): Promise<Leaderboard> {
     if (header === undefined) {
