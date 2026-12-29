@@ -13,15 +13,7 @@ interface PointsInput {
 }
 
 /** Правило турнира: 1 очко за каждый полный 1 USD. Меняется только здесь. */
-export function calculatePoints({
-  stake,
-  winAmount,
-  usdRate,
-  basis,
-}: PointsInput): string {
-  const won =
-    basis === 'net_win'
-      ? new Decimal(winAmount).minus(stake)
-      : new Decimal(winAmount);
+export function calculatePoints({ stake, winAmount, usdRate, basis }: PointsInput): string {
+  const won = basis === 'net_win' ? new Decimal(winAmount).minus(stake) : new Decimal(winAmount);
   return Decimal.max(won, 0).times(usdRate).floor().toFixed();
 }

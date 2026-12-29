@@ -8,13 +8,8 @@ export class LeaderboardController {
   constructor(private readonly leaderboard: LeaderboardService) {}
 
   @Get()
-  getLeaderboard(
-    @Headers('x-player-id') playerId?: string,
-  ): Promise<Leaderboard> {
-    if (
-      playerId !== undefined &&
-      (!playerId || playerId.length > MAX_PLAYER_ID_LENGTH)
-    ) {
+  getLeaderboard(@Headers('x-player-id') playerId?: string): Promise<Leaderboard> {
+    if (playerId !== undefined && (!playerId || playerId.length > MAX_PLAYER_ID_LENGTH)) {
       throw new BadRequestException(
         `X-Player-Id должен содержать от 1 до ${MAX_PLAYER_ID_LENGTH} символов`,
       );

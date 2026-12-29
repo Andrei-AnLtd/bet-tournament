@@ -1,10 +1,4 @@
-import {
-  connect,
-  createServer,
-  type AddressInfo,
-  type Server,
-  type Socket,
-} from 'node:net';
+import { connect, createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 
 /** Прокси перед базой: позволяет «уронить» её посреди теста и поднять обратно. */
 export class TcpProxy {
@@ -28,9 +22,7 @@ export class TcpProxy {
       }
       client.pipe(upstream).pipe(client);
     });
-    await new Promise<void>((resolve) =>
-      this.server!.listen(this.port, '127.0.0.1', resolve),
-    );
+    await new Promise<void>((resolve) => this.server!.listen(this.port, '127.0.0.1', resolve));
     this.port = (this.server.address() as AddressInfo).port;
     return this.port;
   }

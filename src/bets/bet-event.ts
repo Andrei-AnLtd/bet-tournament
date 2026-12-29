@@ -12,18 +12,8 @@ const id = z
 
 // Ограничение длины отсекает значения вроде 1e1000000 до того, как начнутся вычисления.
 const amount = z
-  .union([
-    z.string(),
-    z.number().transform((value) => new Decimal(value).toFixed()),
-  ])
-  .pipe(
-    z
-      .string()
-      .regex(
-        /^\d{1,12}(\.\d{1,18})?$/,
-        'Ожидается неотрицательное десятичное число',
-      ),
-  );
+  .union([z.string(), z.number().transform((value) => new Decimal(value).toFixed())])
+  .pipe(z.string().regex(/^\d{1,12}(\.\d{1,18})?$/, 'Ожидается неотрицательное десятичное число'));
 
 const settledSchema = z.object({
   betId: id,
@@ -40,8 +30,7 @@ const rollbackSchema = z.object({ betId: id });
 export type BetSettled = z.infer<typeof settledSchema>;
 export type BetRollback = z.infer<typeof rollbackSchema>;
 export type BetEvent =
-  | { type: typeof BET_SETTLED; data: BetSettled }
-  | { type: typeof BET_ROLLBACK; data: BetRollback };
+  { type: typeof BET_SETTLED; data: BetSettled } | { type: typeof BET_ROLLBACK; data: BetRollback };
 
 /** Событие неверно само по себе: повтор не поможет, нужно разбираться вручную. */
 export class InvalidEventError extends Error {
@@ -69,9 +58,7 @@ function parse<T>(schema: z.ZodType<T>, content: Buffer): T {
   }
   const result = schema.safeParse(json);
   if (!result.success) {
-    const issues = result.error.issues.map(
-      (issue) => `${issue.path.join('.')}: ${issue.message}`,
-    );
+    const issues = result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
     throw new InvalidEventError(issues.join('; '));
   }
   return result.data;

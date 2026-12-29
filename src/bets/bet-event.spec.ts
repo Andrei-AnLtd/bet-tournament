@@ -1,9 +1,4 @@
-import {
-  BET_ROLLBACK,
-  BET_SETTLED,
-  InvalidEventError,
-  parseBetEvent,
-} from './bet-event.js';
+import { BET_ROLLBACK, BET_SETTLED, InvalidEventError, parseBetEvent } from './bet-event.js';
 
 const valid = {
   betId: 'bet-1',
@@ -15,10 +10,7 @@ const valid = {
 };
 
 const settled = (changes: object = {}) =>
-  parseBetEvent(
-    BET_SETTLED,
-    Buffer.from(JSON.stringify({ ...valid, ...changes })),
-  );
+  parseBetEvent(BET_SETTLED, Buffer.from(JSON.stringify({ ...valid, ...changes })));
 
 describe('parseBetEvent', () => {
   it('принимает событие по схеме из задания', () => {
@@ -51,15 +43,11 @@ describe('parseBetEvent', () => {
   });
 
   it('отклоняет не JSON', () => {
-    expect(() => parseBetEvent(BET_SETTLED, Buffer.from('{oops'))).toThrow(
-      InvalidEventError,
-    );
+    expect(() => parseBetEvent(BET_SETTLED, Buffer.from('{oops'))).toThrow(InvalidEventError);
   });
 
   it('отклоняет неизвестный тип события', () => {
-    expect(() => parseBetEvent('bet.placed', Buffer.from('{}'))).toThrow(
-      InvalidEventError,
-    );
+    expect(() => parseBetEvent('bet.placed', Buffer.from('{}'))).toThrow(InvalidEventError);
   });
 
   it('для отмены достаточно betId', () => {

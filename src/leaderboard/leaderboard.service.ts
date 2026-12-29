@@ -13,8 +13,7 @@ export interface LeaderboardEntry {
 export interface Leaderboard {
   top: LeaderboardEntry[];
   /** Игрок из X-Player-Id. null, если заголовок не передан. */
-  player:
-    (Omit<LeaderboardEntry, 'position'> & { position: number | null }) | null;
+  player: (Omit<LeaderboardEntry, 'position'> & { position: number | null }) | null;
 }
 
 interface Row {
@@ -54,10 +53,7 @@ export class LeaderboardService {
   }
 
   /** Место игрока - это число игроков, которые стоят выше, плюс один. */
-  private async getPlayer(
-    tx: EntityManager,
-    playerId: string,
-  ): Promise<LeaderboardEntry | null> {
+  private async getPlayer(tx: EntityManager, playerId: string): Promise<LeaderboardEntry | null> {
     const [row]: Row[] = await tx.query(
       `SELECT me.player_id, me.points, 1 + (
          SELECT count(*) FROM player_scores AS other

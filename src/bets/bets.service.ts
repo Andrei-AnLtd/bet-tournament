@@ -3,10 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
 import type { Config } from '../config/config.js';
-import {
-  CURRENCY_RATES,
-  type CurrencyRates,
-} from '../config/currency-rates.js';
+import { CURRENCY_RATES, type CurrencyRates } from '../config/currency-rates.js';
 import {
   BET_SETTLED,
   InvalidEventError,
@@ -103,17 +100,10 @@ export class BetsService {
     });
   }
 
-  private async takePointsBack(
-    tx: EntityManager,
-    playerId: string,
-    points: string,
-  ): Promise<void> {
+  private async takePointsBack(tx: EntityManager, playerId: string, points: string): Promise<void> {
     // Блокировка нужна отдельным запросом: следующий увидит все ставки, сохранённые до неё.
     // Иначе при параллельных событиях reached_at мог бы посчитаться по устаревшим данным.
-    await tx.query(
-      'SELECT 1 FROM player_scores WHERE player_id = $1 FOR UPDATE',
-      [playerId],
-    );
+    await tx.query('SELECT 1 FROM player_scores WHERE player_id = $1 FOR UPDATE', [playerId]);
     await tx.query(
       `UPDATE player_scores SET
          points = points - $2,
@@ -127,29 +117,17 @@ export class BetsService {
   }
 
   /** Тот же betId с другими данными - не повтор доставки, а ошибка источника. */
-  private async assertSameBet(
-    tx: EntityManager,
-    bet: BetSettled,
-  ): Promise<void> {
+  private async assertSameBet(tx: EntityManager, bet: BetSettled): Promise<void> {
     const [saved]: { same: boolean }[] = await tx.query(
       `SELECT status = 'rolled_back' OR (
                 player_id = $2 AND currency = $3 AND stake = $4
                 AND win_amount = $5 AND settled_at = $6
               ) AS same
        FROM bets WHERE bet_id = $1`,
-      [
-        bet.betId,
-        bet.playerId,
-        bet.currency,
-        bet.stake,
-        bet.winAmount,
-        bet.settledAt,
-      ],
+      [bet.betId, bet.playerId, bet.currency, bet.stake, bet.winAmount, bet.settledAt],
     );
     if (!saved.same) {
-      throw new InvalidEventError(
-        `Ставка ${bet.betId} уже рассчитана с другими данными`,
-      );
+      throw new InvalidEventError(`Ставка ${bet.betId} уже рассчитана с другими данными`);
     }
   }
 }

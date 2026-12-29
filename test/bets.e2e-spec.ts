@@ -1,18 +1,9 @@
 import type { ConfigService } from '@nestjs/config';
 import type { DataSource } from 'typeorm';
-import {
-  BET_ROLLBACK,
-  BET_SETTLED,
-  InvalidEventError,
-} from '../src/bets/bet-event.js';
+import { BET_ROLLBACK, BET_SETTLED, InvalidEventError } from '../src/bets/bet-event.js';
 import { BetsService } from '../src/bets/bets.service.js';
 import type { Config } from '../src/config/config.js';
-import {
-  clean,
-  connect,
-  createDatabaseUrl,
-  expectScoresMatchBets,
-} from './support/database.js';
+import { clean, connect, createDatabaseUrl, expectScoresMatchBets } from './support/database.js';
 
 let db: DataSource;
 let bets: BetsService;
@@ -27,12 +18,7 @@ const createService = (basis: string, eurRate: string) =>
     ]),
   );
 
-const settle = (
-  betId: string,
-  winAmount: string,
-  changes: object = {},
-  service = bets,
-) =>
+const settle = (betId: string, winAmount: string, changes: object = {}, service = bets) =>
   service.handle({
     type: BET_SETTLED,
     data: {
@@ -49,9 +35,7 @@ const settle = (
 const rollback = (betId: string, service = bets) =>
   service.handle({ type: BET_ROLLBACK, data: { betId } });
 
-async function score(
-  playerId = 'alice',
-): Promise<{ points: number; reachedAt?: string }> {
+async function score(playerId = 'alice'): Promise<{ points: number; reachedAt?: string }> {
   const [row] = await db.query(
     'SELECT points, reached_at FROM player_scores WHERE player_id = $1',
     [playerId],
@@ -85,19 +69,12 @@ describe('начисление', () => {
   });
 
   it('в режиме net_win засчитывает только заработанное', async () => {
-    await settle(
-      'b1',
-      '1010',
-      { stake: '1000' },
-      createService('net_win', '1.08'),
-    );
+    await settle('b1', '1010', { stake: '1000' }, createService('net_win', '1.08'));
     expect((await score()).points).toBe(10);
   });
 
   it('отклоняет валюту без курса и ничего не сохраняет', async () => {
-    await expect(settle('b1', '10', { currency: 'XXX' })).rejects.toThrow(
-      InvalidEventError,
-    );
+    await expect(settle('b1', '10', { currency: 'XXX' })).rejects.toThrow(InvalidEventError);
     expect(await db.query('SELECT * FROM bets')).toEqual([]);
   });
 });
@@ -113,17 +90,12 @@ describe('повторы', () => {
     ['сумма', { winAmount: '99' }],
     ['игрок', { playerId: 'bob' }],
     ['время', { settledAt: '2026-01-16T12:00:00Z' }],
-  ])(
-    'тот же betId, но другие данные (%s): остаётся первая ставка',
-    async (_name, changes) => {
-      await settle('b1', '25');
-      await expect(settle('b1', '25', changes)).rejects.toThrow(
-        InvalidEventError,
-      );
-      expect((await score()).points).toBe(25);
-      expect((await score('bob')).points).toBe(0);
-    },
-  );
+  ])('тот же betId, но другие данные (%s): остаётся первая ставка', async (_name, changes) => {
+    await settle('b1', '25');
+    await expect(settle('b1', '25', changes)).rejects.toThrow(InvalidEventError);
+    expect((await score()).points).toBe(25);
+    expect((await score('bob')).points).toBe(0);
+  });
 });
 
 describe('отмена', () => {
@@ -171,9 +143,7 @@ describe('параллельная обработка', () => {
   });
 
   it('200 ставок одного игрока складываются без потерь', async () => {
-    await Promise.all(
-      Array.from({ length: 200 }, (_, i) => settle(`b${i}`, '3')),
-    );
+    await Promise.all(Array.from({ length: 200 }, (_, i) => settle(`b${i}`, '3')));
     expect((await score()).points).toBe(600);
   });
 

@@ -1,7 +1,4 @@
-import type {
-  RabbitMQExchangeConfig,
-  RabbitMQQueueConfig,
-} from '@golevelup/nestjs-rabbitmq';
+import type { RabbitMQExchangeConfig, RabbitMQQueueConfig } from '@golevelup/nestjs-rabbitmq';
 
 export const BETS_EXCHANGE = 'bets';
 export const BETS_QUEUE = 'tournament.bet-events';

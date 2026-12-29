@@ -8,9 +8,7 @@ export type CurrencyRates = ReadonlyMap<string, string>;
 
 const ratesSchema = z
   .record(
-    z
-      .string()
-      .regex(/^[A-Z]{3,10}$/, 'Код валюты: 3-10 заглавных латинских букв'),
+    z.string().regex(/^[A-Z]{3,10}$/, 'Код валюты: 3-10 заглавных латинских букв'),
     z
       .string()
       .regex(/^\d{1,9}(\.\d{1,18})?$/, 'Курс: десятичное число в кавычках')
@@ -22,8 +20,6 @@ export function parseCurrencyRates(json: string): CurrencyRates {
   return new Map(Object.entries(ratesSchema.parse(JSON.parse(json))));
 }
 
-export function loadCurrencyRates(
-  path = 'config/currency-rates.json',
-): CurrencyRates {
+export function loadCurrencyRates(path = 'config/currency-rates.json'): CurrencyRates {
   return parseCurrencyRates(readFileSync(path, 'utf8'));
 }

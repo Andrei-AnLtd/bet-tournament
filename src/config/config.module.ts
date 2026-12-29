@@ -11,9 +11,7 @@ import { CURRENCY_RATES, loadCurrencyRates } from './currency-rates.js';
       validationSchema: configSchema,
     }),
   ],
-  providers: [
-    { provide: CURRENCY_RATES, useFactory: () => loadCurrencyRates() },
-  ],
+  providers: [{ provide: CURRENCY_RATES, useFactory: () => loadCurrencyRates() }],
   exports: [CURRENCY_RATES],
 })
 export class ConfigModule {}

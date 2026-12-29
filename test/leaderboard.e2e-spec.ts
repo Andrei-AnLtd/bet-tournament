@@ -15,8 +15,7 @@ beforeAll(async () => {
   // Настройки читаются при импорте модулей, поэтому импортируем их после подготовки окружения.
   const { ConfigModule } = await import('../src/config/config.module.js');
   const { DatabaseModule } = await import('../src/database/database.module.js');
-  const { LeaderboardModule } =
-    await import('../src/leaderboard/leaderboard.module.js');
+  const { LeaderboardModule } = await import('../src/leaderboard/leaderboard.module.js');
   const module = await Test.createTestingModule({
     imports: [ConfigModule, DatabaseModule, LeaderboardModule],
   }).compile();
@@ -28,23 +27,13 @@ afterAll(() => app.close());
 
 const get = async (playerId?: string): Promise<Leaderboard> => {
   const call = request(app.getHttpServer()).get('/leaderboard');
-  const response = await (playerId === undefined
-    ? call
-    : call.set('X-Player-Id', playerId));
+  const response = await (playerId === undefined ? call : call.set('X-Player-Id', playerId));
   expect(response.status).toBe(200);
   return response.body;
 };
 
-const add = (
-  playerId: string,
-  points: number,
-  reachedAt = '2026-01-15T12:00:00Z',
-) =>
-  db.query('INSERT INTO player_scores VALUES ($1, $2, $3)', [
-    playerId,
-    points,
-    reachedAt,
-  ]);
+const add = (playerId: string, points: number, reachedAt = '2026-01-15T12:00:00Z') =>
+  db.query('INSERT INTO player_scores VALUES ($1, $2, $3)', [playerId, points, reachedAt]);
 
 it('без заголовка отдаёт только топ', async () => {
   await add('alice', 10);
@@ -60,12 +49,7 @@ it('при равных очках выше тот, кто набрал их р�
   await add('b-same', 30);
   await add('a-same', 30);
   const { top } = await get();
-  expect(top.map((entry) => entry.playerId)).toEqual([
-    'early',
-    'late',
-    'a-same',
-    'b-same',
-  ]);
+  expect(top.map((entry) => entry.playerId)).toEqual(['early', 'late', 'a-same', 'b-same']);
   expect((await get('late')).player?.position).toBe(2);
 });
 
@@ -82,21 +66,14 @@ it('место каждого игрока совпадает с порядко�
   const players = Array.from({ length: 80 }, (_, i) => ({
     id: `p${i}`,
     points: Math.floor(Math.random() * 5) + 1,
-    at: new Date(
-      Date.UTC(2026, 0, 1, 0, 0, Math.floor(Math.random() * 5)),
-    ).toISOString(),
+    at: new Date(Date.UTC(2026, 0, 1, 0, 0, Math.floor(Math.random() * 5))).toISOString(),
   }));
   for (const { id, points, at } of players) {
     await add(id, points, at);
   }
-  players.sort(
-    (a, b) =>
-      b.points - a.points || a.at.localeCompare(b.at) || (a.id < b.id ? -1 : 1),
-  );
+  players.sort((a, b) => b.points - a.points || a.at.localeCompare(b.at) || (a.id < b.id ? -1 : 1));
   const { top } = await get();
-  expect(top.map((entry) => entry.playerId)).toEqual(
-    players.map(({ id }) => id),
-  );
+  expect(top.map((entry) => entry.playerId)).toEqual(players.map(({ id }) => id));
   for (const entry of top) {
     expect((await get(entry.playerId)).player).toEqual(entry);
   }
@@ -115,8 +92,5 @@ it.each([
   ['пустой', ''],
   ['слишком длинный', 'x'.repeat(129)],
 ])('отклоняет %s X-Player-Id', async (_name, playerId) => {
-  await request(app.getHttpServer())
-    .get('/leaderboard')
-    .set('X-Player-Id', playerId)
-    .expect(400);
+  await request(app.getHttpServer()).get('/leaderboard').set('X-Player-Id', playerId).expect(400);
 });

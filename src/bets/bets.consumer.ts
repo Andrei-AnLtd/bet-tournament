@@ -1,19 +1,10 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import {
-  AmqpConnection,
-  Nack,
-  RabbitSubscribe,
-} from '@golevelup/nestjs-rabbitmq';
+import { AmqpConnection, Nack, RabbitSubscribe } from '@golevelup/nestjs-rabbitmq';
 import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { ConsumeMessage } from 'amqplib';
 import type { DataSource } from 'typeorm';
-import {
-  BET_ROLLBACK,
-  BET_SETTLED,
-  InvalidEventError,
-  parseBetEvent,
-} from './bet-event.js';
+import { BET_ROLLBACK, BET_SETTLED, InvalidEventError, parseBetEvent } from './bet-event.js';
 import { BetsService } from './bets.service.js';
 import { BETS_EXCHANGE, BETS_QUEUE, DEAD_LETTER_EXCHANGE } from './topology.js';
 
@@ -50,15 +41,10 @@ export class BetsConsumer implements OnModuleDestroy {
     // Тело разбираем сами, чтобы битый JSON попал в очередь ошибок, а не зациклился.
     deserializer: (content) => content,
   })
-  async onMessage(
-    content: Buffer,
-    message: ConsumeMessage,
-  ): Promise<Nack | void> {
+  async onMessage(content: Buffer, message: ConsumeMessage): Promise<Nack | void> {
     for (let attempt = 1; ; attempt++) {
       try {
-        await this.bets.handle(
-          parseBetEvent(message.fields.routingKey, content),
-        );
+        await this.bets.handle(parseBetEvent(message.fields.routingKey, content));
         return;
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
@@ -67,18 +53,14 @@ export class BetsConsumer implements OnModuleDestroy {
           return this.moveToDeadLetter(message, reason);
         }
         if (!(await this.isDatabaseAvailable())) {
-          this.logger.warn(
-            `База недоступна, событие вернётся в очередь: ${reason}`,
-          );
+          this.logger.warn(`База недоступна, событие вернётся в очередь: ${reason}`);
           await this.pause();
           return new Nack(true);
         }
         if (attempt === MAX_ATTEMPTS) {
           return this.moveToDeadLetter(message, reason);
         }
-        this.logger.warn(
-          `Попытка ${attempt} из ${MAX_ATTEMPTS} не удалась: ${reason}`,
-        );
+        this.logger.warn(`Попытка ${attempt} из ${MAX_ATTEMPTS} не удалась: ${reason}`);
         await this.pause();
         if (this.shutdown.signal.aborted) {
           return new Nack(true);
@@ -87,23 +69,15 @@ export class BetsConsumer implements OnModuleDestroy {
     }
   }
 
-  private async moveToDeadLetter(
-    message: ConsumeMessage,
-    reason: string,
-  ): Promise<void> {
+  private async moveToDeadLetter(message: ConsumeMessage, reason: string): Promise<void> {
     this.logger.error(
       `Событие ${message.fields.routingKey} отправлено в очередь ошибок: ${reason}`,
     );
     // publish ждёт подтверждения брокера, и только потом исходное сообщение удаляется из очереди.
-    await this.rabbit.publish(
-      DEAD_LETTER_EXCHANGE,
-      message.fields.routingKey,
-      message.content,
-      {
-        persistent: true,
-        headers: { 'x-error': reason.slice(0, 1000) },
-      },
-    );
+    await this.rabbit.publish(DEAD_LETTER_EXCHANGE, message.fields.routingKey, message.content, {
+      persistent: true,
+      headers: { 'x-error': reason.slice(0, 1000) },
+    });
   }
 
   private async isDatabaseAvailable(): Promise<boolean> {

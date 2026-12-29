@@ -6,17 +6,8 @@ import type { DataSource } from 'typeorm';
 import { inject, vi } from 'vitest';
 import { BET_ROLLBACK, BET_SETTLED } from '../src/bets/bet-event.js';
 import { BetsService } from '../src/bets/bets.service.js';
-import {
-  BETS_EXCHANGE,
-  BETS_QUEUE,
-  DEAD_LETTER_QUEUE,
-} from '../src/bets/topology.js';
-import {
-  clean,
-  connect,
-  createDatabaseUrl,
-  expectScoresMatchBets,
-} from './support/database.js';
+import { BETS_EXCHANGE, BETS_QUEUE, DEAD_LETTER_QUEUE } from '../src/bets/topology.js';
+import { clean, connect, createDatabaseUrl, expectScoresMatchBets } from './support/database.js';
 import { TcpProxy } from './support/tcp-proxy.js';
 
 let app: INestApplication;
@@ -106,31 +97,24 @@ it('событие из очереди доходит до лидерборда,
 it.each([
   ['битый JSON', Buffer.from('{oops'), 'JSON'],
   ['неизвестная валюта', { ...settled('b1', '25'), currency: 'XXX' }, 'XXX'],
-])(
-  '%s уходит в очередь ошибок с причиной и не мешает остальным',
-  async (_name, event, reason) => {
-    await publish(BET_SETTLED, event);
-    await publish(BET_SETTLED, settled('b2', '5'));
+])('%s уходит в очередь ошибок с причиной и не мешает остальным', async (_name, event, reason) => {
+  await publish(BET_SETTLED, event);
+  await publish(BET_SETTLED, settled('b2', '5'));
 
-    const message = await takeDeadLetter();
-    expect(message.fields.routingKey).toBe(BET_SETTLED);
-    expect(message.properties.headers?.['x-error']).toContain(reason);
-    await eventually(async () => expect((await player()).points).toBe(5));
-  },
-);
+  const message = await takeDeadLetter();
+  expect(message.fields.routingKey).toBe(BET_SETTLED);
+  expect(message.properties.headers?.['x-error']).toContain(reason);
+  await eventually(async () => expect((await player()).points).toBe(5));
+});
 
 it('временная ошибка: событие обрабатывается со следующей попытки', async () => {
-  vi.spyOn(BetsService.prototype, 'handle').mockRejectedValueOnce(
-    new Error('сбой'),
-  );
+  vi.spyOn(BetsService.prototype, 'handle').mockRejectedValueOnce(new Error('сбой'));
   await publish(BET_SETTLED, settled('b1', '25'));
   await eventually(async () => expect((await player()).points).toBe(25));
 });
 
 it('постоянная неожиданная ошибка: три попытки, затем очередь ошибок', async () => {
-  const handle = vi
-    .spyOn(BetsService.prototype, 'handle')
-    .mockRejectedValue(new Error('баг'));
+  const handle = vi.spyOn(BetsService.prototype, 'handle').mockRejectedValue(new Error('баг'));
   await publish(BET_SETTLED, settled('b1', '25'));
 
   const message = await takeDeadLetter();
