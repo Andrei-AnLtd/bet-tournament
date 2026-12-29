@@ -1,0 +1,73 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: tournament
+      POSTGRES_PASSWORD: tournament
+      POSTGRES_DB: tournament
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U tournament']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    # Постоянное имя узла: иначе после пересоздания контейнера брокер не найдёт свои данные.
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: tournament
+      RABBITMQ_DEFAULT_PASS: tournament
+    ports:
+      - '5672:5672'
+      - '15672:15672'
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'check_port_connectivity']
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  app:
+    build: .
+    image: bet-tournament
+    restart: unless-stopped
+    environment: &app-environment
+      PORT: 3000
+      DATABASE_URL: postgres://tournament:tournament@postgres:5432/tournament
+      RABBITMQ_URL: amqp://tournament:tournament@rabbitmq:5672
+      POINTS_BASIS: ${POINTS_BASIS:-win_amount}
+    ports:
+      - '3000:3000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-qO', '/dev/null', 'http://127.0.0.1:3000/leaderboard']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Запускается вручную: docker compose run --rm producer
+  producer:
+    build: .
+    image: bet-tournament
+    profiles: [tools]
+    command: ['node', 'dist/producer/produce.js']
+    environment:
+      <<: *app-environment
+      API_URL: http://app:3000
+    depends_on:
+      app:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
