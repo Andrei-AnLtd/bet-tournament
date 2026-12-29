@@ -1,5 +1,6 @@
 import type { ConfigService } from '@nestjs/config';
 import type { DataSource } from 'typeorm';
+import { vi } from 'vitest';
 import { BET_ROLLBACK, BET_SETTLED, InvalidEventError } from '../src/bets/bet-event.js';
 import { BetsService } from '../src/bets/bets.service.js';
 import type { Config } from '../src/config/config.js';
@@ -157,5 +158,28 @@ describe('параллельная обработка', () => {
 
     await Promise.all(events.map((send) => send()));
     expect((await score()).points).toBe(100 * 7);
+  });
+
+  it('две отмены одновременно: время набора очков считается по свежим данным', async () => {
+    await settle('b1', '10', { settledAt: '2026-01-15T10:00:00Z' });
+    await settle('b2', '10', { settledAt: '2026-01-15T18:00:00Z' });
+    await settle('b3', '10', { settledAt: '2026-01-15T20:00:00Z' });
+
+    // Держим счёт игрока, пока обе отмены не встанут в ожидание: так они точно пересекутся.
+    let rollbacks: Promise<unknown> = Promise.resolve();
+    await db.transaction(async (tx) => {
+      await tx.query(`SELECT 1 FROM player_scores WHERE player_id = 'alice' FOR UPDATE`);
+      rollbacks = Promise.all([rollback('b2'), rollback('b3')]);
+      await vi.waitFor(async () => {
+        const [{ waiting }] = await db.query(
+          `SELECT count(*)::int AS waiting FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        );
+        expect(waiting).toBe(2);
+      }, 10_000);
+    });
+    await rollbacks;
+
+    expect(await score()).toEqual({ points: 10, reachedAt: '2026-01-15T10:00:00.000Z' });
   });
 });
