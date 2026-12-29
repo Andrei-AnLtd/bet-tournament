@@ -13,7 +13,7 @@ export interface LeaderboardEntry {
 
 export interface Leaderboard {
   top: LeaderboardEntry[];
-  /** Игрок из X-Player-Id. null, если заголовок не передан. */
+  /** The player from X-Player-Id. null if the header is missing. */
   player: (Omit<LeaderboardEntry, 'position'> & { position: number | null }) | null;
 }
 
@@ -23,13 +23,13 @@ interface Row {
   points: string;
 }
 
-/** Порядок рейтинга: больше очков, затем кто набрал их раньше, затем playerId. */
+/** Leaderboard order: more points, then who reached them earlier, then playerId. */
 @Injectable()
 export class LeaderboardService {
   constructor(@InjectDataSource(LEADERBOARD_DB) private readonly dataSource: DataSource) {}
 
   async getLeaderboard(playerId?: string): Promise<Leaderboard> {
-    // Оба запроса видят один снимок базы, поэтому место игрока всегда совпадает с топом.
+    // Both queries see the same database snapshot, so the player position always agrees with the top.
     return this.dataSource.transaction('REPEATABLE READ', async (tx) => {
       const top = await this.getTop(tx);
       if (playerId === undefined) {
@@ -53,7 +53,7 @@ export class LeaderboardService {
     return rows.map(toEntry);
   }
 
-  /** Место игрока - это число игроков, которые стоят выше, плюс один. */
+  /** The position is the number of players ranked higher plus one. */
   private async getPlayer(tx: EntityManager, playerId: string): Promise<LeaderboardEntry | null> {
     const [row]: Row[] = await tx.query(
       `SELECT me.player_id, me.points, 1 + (
@@ -71,7 +71,7 @@ export class LeaderboardService {
   }
 }
 
-// PostgreSQL возвращает bigint строкой. В number он помещается без потерь: очки за ставку ограничены.
+// PostgreSQL returns bigint as a string. It fits into a number exactly: points per bet are limited.
 function toEntry(row: Row): LeaderboardEntry {
   return {
     position: Number(row.position),

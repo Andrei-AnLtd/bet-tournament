@@ -20,7 +20,7 @@ import { TcpProxy } from './support/tcp-proxy.js';
 
 let app: INestApplication;
 let rabbit: AmqpConnection;
-let db: DataSource; // прямое подключение, минуя прокси
+let db: DataSource; // direct connection, bypassing the proxy
 let proxy: TcpProxy;
 let rabbitProxy: TcpProxy;
 
@@ -77,7 +77,7 @@ async function player(playerId = 'alice') {
   return response.body.player;
 }
 
-/** Очки прямо из базы, без HTTP. */
+/** Points straight from the database, without HTTP. */
 async function score(playerId = 'alice'): Promise<number> {
   const [row] = await db.query('SELECT points FROM player_scores WHERE player_id = $1', [playerId]);
   return Number(row?.points ?? 0);
@@ -95,14 +95,14 @@ async function takeDeadLetter() {
       const message = await rabbit.channel.get(DEAD_LETTER_QUEUE, {
         noAck: true,
       });
-      if (!message) throw new Error('Очередь ошибок пуста');
+      if (!message) throw new Error('Dead-letter queue is empty');
       return message;
     },
     { timeout: 20_000, interval: 100 },
   );
 }
 
-it('событие из очереди доходит до лидерборда, отмена снимает очки', async () => {
+it('an event from the queue reaches the leaderboard, a rollback removes the points', async () => {
   await publish(BET_SETTLED, settled('b1', '25'));
   await publish(BET_SETTLED, settled('b2', '5'));
   await eventually(async () => {
@@ -118,47 +118,50 @@ it('событие из очереди доходит до лидерборда,
 });
 
 it.each([
-  ['битый JSON', Buffer.from('{oops'), 'JSON'],
-  ['неизвестная валюта', { ...settled('b1', '25'), currency: 'XXX' }, 'XXX'],
-])('%s уходит в очередь ошибок с причиной и не мешает остальным', async (_name, event, reason) => {
-  await publish(BET_SETTLED, event);
-  await publish(BET_SETTLED, settled('b2', '5'));
+  ['broken JSON', Buffer.from('{oops'), 'JSON'],
+  ['unknown currency', { ...settled('b1', '25'), currency: 'XXX' }, 'XXX'],
+])(
+  '%s goes to the dead-letter queue with a reason and does not block other events',
+  async (_name, event, reason) => {
+    await publish(BET_SETTLED, event);
+    await publish(BET_SETTLED, settled('b2', '5'));
 
-  const message = await takeDeadLetter();
-  expect(message.fields.routingKey).toBe(BET_SETTLED);
-  expect(message.properties.headers?.['x-error']).toContain(reason);
-  expect(message.properties.deliveryMode).toBe(2); // переживёт перезапуск RabbitMQ
-  await eventually(async () => expect((await player()).points).toBe(5));
-});
+    const message = await takeDeadLetter();
+    expect(message.fields.routingKey).toBe(BET_SETTLED);
+    expect(message.properties.headers?.['x-error']).toContain(reason);
+    expect(message.properties.deliveryMode).toBe(2); // survives a RabbitMQ restart
+    await eventually(async () => expect((await player()).points).toBe(5));
+  },
+);
 
-it('временная ошибка: событие обрабатывается со следующей попытки', async () => {
-  vi.spyOn(BetsService.prototype, 'handle').mockRejectedValueOnce(new Error('сбой'));
+it('temporary error: the event is processed on the next attempt', async () => {
+  vi.spyOn(BetsService.prototype, 'handle').mockRejectedValueOnce(new Error('failure'));
   await publish(BET_SETTLED, settled('b1', '25'));
   await eventually(async () => expect((await player()).points).toBe(25));
 });
 
-it('данные, которые не принимает база, уходят в очередь ошибок без повторов', async () => {
+it('data rejected by the database goes to the dead-letter queue without retries', async () => {
   const handle = vi.spyOn(BetsService.prototype, 'handle');
   await publish(BET_SETTLED, { ...settled('b1', '25'), settledAt: '0000-01-01T00:00:00Z' });
   await takeDeadLetter();
   expect(handle).toHaveBeenCalledTimes(1);
 });
 
-it('постоянная неожиданная ошибка: три попытки с паузой, затем очередь ошибок', async () => {
+it('permanent unexpected error: three attempts with a pause, then the dead-letter queue', async () => {
   const attempts: number[] = [];
   vi.spyOn(BetsService.prototype, 'handle').mockImplementation(() => {
     attempts.push(Date.now());
-    return Promise.reject(new Error('баг'));
+    return Promise.reject(new Error('bug'));
   });
   await publish(BET_SETTLED, settled('b1', '25'));
 
   const message = await takeDeadLetter();
-  expect(message.properties.headers?.['x-error']).toBe('баг');
+  expect(message.properties.headers?.['x-error']).toBe('bug');
   expect(attempts).toHaveLength(3);
   expect(attempts[1] - attempts[0]).toBeGreaterThan(900);
 });
 
-it('остановка базы дольше всех попыток не теряет события', async () => {
+it('a database outage longer than all attempts loses no events', async () => {
   await proxy.stop();
   for (let i = 0; i < 30; i++) {
     await publish(BET_SETTLED, settled(`b${i}`, '2'));
@@ -172,12 +175,12 @@ it('остановка базы дольше всех попыток не тер
   expect((await rabbit.channel.checkQueue(BETS_QUEUE)).messageCount).toBe(0);
 });
 
-it('база доступна только для чтения: события ждут, а не уходят в очередь ошибок', async () => {
+it('read-only database: events wait instead of going to the dead-letter queue', async () => {
   await setReadOnly(process.env.DATABASE_URL!, true);
   for (let i = 0; i < 20; i++) {
     await publish(BET_SETTLED, settled(`b${i}`, '2'));
   }
-  await new Promise((resolve) => setTimeout(resolve, 4000)); // дольше трёх попыток
+  await new Promise((resolve) => setTimeout(resolve, 4000)); // longer than three attempts
   const deadLetters = await deadLetterCount();
   await setReadOnly(process.env.DATABASE_URL!, false);
 
@@ -185,8 +188,8 @@ it('база доступна только для чтения: события �
   await eventually(async () => expect(await score()).toBe(40));
 });
 
-it('зависшая база: рейтинг отвечает ошибкой, а событие обрабатывается потом', async () => {
-  await player(); // открывает соединение заранее, чтобы зависло оно, а не новое подключение
+it('hung database: the leaderboard returns an error, the event is processed later', async () => {
+  await player(); // opens a connection in advance, so that it hangs rather than a new connection attempt
   proxy.freeze();
   const response = request(app.getHttpServer()).get('/leaderboard').timeout(15_000);
   await publish(BET_SETTLED, settled('b1', '25'));
@@ -198,12 +201,12 @@ it('зависшая база: рейтинг отвечает ошибкой, �
   expect(await deadLetterCount()).toBe(0);
 });
 
-it('наплыв запросов к рейтингу не мешает начислять очки', async () => {
+it('a surge of leaderboard requests does not block scoring', async () => {
   const leaderboard = LeaderboardService.prototype as unknown as {
     getTop: (tx: EntityManager) => Promise<unknown>;
   };
   vi.spyOn(leaderboard, 'getTop').mockImplementation(async (tx) => {
-    await tx.query('SELECT pg_sleep(1)'); // как медленный рейтинг при сотнях тысяч игроков
+    await tx.query('SELECT pg_sleep(1)'); // like a slow leaderboard with hundreds of thousands of players
     return [];
   });
   let busy = true;
@@ -219,18 +222,18 @@ it('наплыв запросов к рейтингу не мешает начи
   await load;
 });
 
-it('обрыв связи с RabbitMQ после записи в базу: очки не задваиваются, приём продолжается', async () => {
+it('RabbitMQ connection lost after the commit: points are not doubled, consuming resumes', async () => {
   const bets = app.get(BetsService);
   const handle = bets.handle.bind(bets);
   vi.spyOn(BetsService.prototype, 'handle').mockImplementationOnce(async (event) => {
     await handle(event);
-    await rabbitProxy.stop(); // ставка сохранена, но подтверждение до RabbitMQ уже не дойдёт
+    await rabbitProxy.stop(); // the bet is saved, but the acknowledgement will not reach RabbitMQ
   });
   await publish(BET_SETTLED, settled('b1', '25')).catch(() => undefined);
   await eventually(async () => expect(await score()).toBe(25));
   await rabbitProxy.start();
 
-  // Пока сервис без связи, другой источник отправляет ещё одну ставку.
+  // While the service is disconnected, another source sends one more bet.
   const connection = await connectRabbit(inject('rabbitmqUrl'));
   const channel = await connection.createConfirmChannel();
   channel.publish(BETS_EXCHANGE, BET_SETTLED, Buffer.from(JSON.stringify(settled('b2', '5'))));
@@ -244,17 +247,17 @@ it('обрыв связи с RabbitMQ после записи в базу: оч�
   expect(await score()).toBe(30);
 });
 
-it('удалённая очередь создаётся заново, приём продолжается', async () => {
+it('a deleted queue is created again, consuming resumes', async () => {
   await rabbit.channel.deleteQueue(BETS_QUEUE);
   await eventually(async () => {
-    await publish(BET_SETTLED, settled('b1', '25')); // повтор безопасен: betId тот же
+    await publish(BET_SETTLED, settled('b1', '25')); // safe to repeat: the betId is the same
     expect(await score()).toBe(25);
   });
 });
 
-// Последний в файле: останавливает приложение.
-it('остановка сервиса возвращает незаконченное событие в очередь', async () => {
-  const handle = vi.spyOn(BetsService.prototype, 'handle').mockRejectedValue(new Error('сбой'));
+// Must be the last test in the file: it stops the application.
+it('shutdown returns an unfinished event to the queue', async () => {
+  const handle = vi.spyOn(BetsService.prototype, 'handle').mockRejectedValue(new Error('failure'));
   await publish(BET_SETTLED, settled('b1', '25'));
   await eventually(async () => expect(handle).toHaveBeenCalled());
   await app.close();

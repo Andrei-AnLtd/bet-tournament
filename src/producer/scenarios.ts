@@ -7,13 +7,13 @@ export type ProducedEvent =
 
 export interface Scenario {
   events: ProducedEvent[];
-  /** Сколько очков должно получиться у каждого игрока. */
+  /** How many points each player should end up with. */
   expected: Map<string, number>;
 }
 
 /**
- * Короткие случаи с ответами, посчитанными вручную, а не кодом сервиса.
- * Рассчитаны на курсы из config/currency-rates.json: EUR = 1.08.
+ * Short cases with answers calculated by hand, not by the service code.
+ * They rely on the rates from config/currency-rates.json: EUR = 1.08.
  */
 export function demoScenario(run: string, basis: PointsBasis): Scenario {
   const cases: {
@@ -22,7 +22,7 @@ export function demoScenario(run: string, basis: PointsBasis): Scenario {
     events: (betId: string, playerId: string) => ProducedEvent[];
   }[] = [
     {
-      name: 'win-usd', // 25.99 -> 25, центы отбрасываются
+      name: 'win-usd', // 25.99 -> 25, cents are dropped
       points: { win_amount: 25, net_win: 15 },
       events: (bet, player) => [settled(bet, player, '10', '25.99')],
     },
@@ -37,12 +37,12 @@ export function demoScenario(run: string, basis: PointsBasis): Scenario {
       events: (bet, player) => [settled(bet, player, '10', '0')],
     },
     {
-      name: 'duplicate', // повтор не засчитывается
+      name: 'duplicate', // the duplicate is not counted
       points: { win_amount: 40, net_win: 30 },
       events: (bet, player) => [settled(bet, player, '10', '40'), settled(bet, player, '10', '40')],
     },
     {
-      name: 'rollback', // остаётся только вторая ставка
+      name: 'rollback', // only the second bet remains
       points: { win_amount: 7, net_win: 5 },
       events: (bet, player) => [
         settled(`${bet}-1`, player, '10', '500'),
@@ -51,12 +51,12 @@ export function demoScenario(run: string, basis: PointsBasis): Scenario {
       ],
     },
     {
-      name: 'early-rollback', // отмена пришла раньше расчёта
+      name: 'early-rollback', // the rollback came before the bet
       points: { win_amount: 0, net_win: 0 },
       events: (bet, player) => [rollback(bet), settled(bet, player, '10', '500')],
     },
     {
-      name: 'unknown-currency', // уйдёт в очередь ошибок
+      name: 'unknown-currency', // goes to the dead-letter queue
       points: { win_amount: 0, net_win: 0 },
       events: (bet, player) => [settled(bet, player, '10', '500', 'XXX')],
     },
@@ -68,7 +68,7 @@ export function demoScenario(run: string, basis: PointsBasis): Scenario {
   };
 }
 
-/** Много случайных ставок в целых долларах, с повторами и отменами, в случайном порядке. */
+/** Many random bets in whole dollars, with duplicates and rollbacks, in random order. */
 export function bulkScenario(run: string, basis: PointsBasis, betCount: number): Scenario {
   const events: ProducedEvent[] = [];
   const expected = new Map<string, number>();

@@ -3,7 +3,7 @@ import { DataSource } from 'typeorm';
 import { inject } from 'vitest';
 import { InitSchema1767000000000 } from '../../src/database/migrations/1767000000000-init-schema.js';
 
-/** Отдельная пустая база для каждого файла тестов, чтобы они не мешали друг другу. */
+/** A separate empty database for each test file, so that they do not affect each other. */
 export async function createDatabaseUrl(): Promise<string> {
   const url = new URL(inject('postgresUrl'));
   const name = `test_${randomUUID().replaceAll('-', '')}`;
@@ -28,7 +28,7 @@ export async function connect(url: string): Promise<DataSource> {
   }).initialize();
 }
 
-/** Включает режим «только чтение», как при переключении на резервную базу, и рвёт соединения. */
+/** Turns on read-only mode, as in a failover to a standby database, and drops the connections. */
 export async function setReadOnly(databaseUrl: string, readOnly: boolean): Promise<void> {
   const name = new URL(databaseUrl).pathname.slice(1);
   const admin = await new DataSource({
@@ -46,7 +46,7 @@ export async function clean(db: DataSource): Promise<void> {
   await db.query('TRUNCATE bets, player_scores');
 }
 
-/** Главное правило: счёт каждого игрока равен сумме очков его действующих ставок. */
+/** The main rule: each player score equals the sum of points of their active bets. */
 export async function expectScoresMatchBets(db: DataSource): Promise<void> {
   const broken: unknown[] = await db.query(`
     WITH expected AS (

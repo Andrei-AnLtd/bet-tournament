@@ -13,11 +13,11 @@ const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 1000;
 
 /**
- * Читает события из очереди и решает судьбу каждого сообщения:
- *   обработано                      - подтверждаем (уже после коммита в базе);
- *   событие неверное                - сразу в очередь ошибок;
- *   база не работает                - возвращаем в очередь, пока база не вернётся;
- *   неожиданная ошибка              - несколько попыток, затем в очередь ошибок.
+ * Reads events from the queue and decides what happens to each message:
+ *   processed              - acknowledge (only after the database commit);
+ *   invalid event          - straight to the dead-letter queue;
+ *   database is failing    - return to the queue until the database recovers;
+ *   unexpected error       - several attempts, then the dead-letter queue.
  */
 @Injectable()
 export class BetsConsumer implements OnModuleDestroy {
@@ -39,7 +39,7 @@ export class BetsConsumer implements OnModuleDestroy {
     routingKey: [BET_SETTLED, BET_ROLLBACK],
     queue: BETS_QUEUE,
     queueOptions: { durable: true },
-    // Тело разбираем сами, чтобы битый JSON попал в очередь ошибок, а не зациклился.
+    // We parse the body ourselves so that broken JSON goes to the dead-letter queue instead of looping.
     deserializer: (content) => content,
   })
   async onMessage(content: Buffer, message: ConsumeMessage): Promise<Nack | void> {
@@ -54,14 +54,14 @@ export class BetsConsumer implements OnModuleDestroy {
           return this.moveToDeadLetter(message, reason);
         }
         if (isDatabaseFault(error) || !(await this.isDatabaseAvailable())) {
-          this.logger.warn(`База не работает, событие вернётся в очередь: ${reason}`);
+          this.logger.warn(`Database is failing, the event will return to the queue: ${reason}`);
           await this.pause();
           return new Nack(true);
         }
         if (attempt === MAX_ATTEMPTS) {
           return this.moveToDeadLetter(message, reason);
         }
-        this.logger.warn(`Попытка ${attempt} из ${MAX_ATTEMPTS} не удалась: ${reason}`);
+        this.logger.warn(`Attempt ${attempt} of ${MAX_ATTEMPTS} failed: ${reason}`);
         await this.pause();
         if (this.shutdown.signal.aborted) {
           return new Nack(true);
@@ -72,9 +72,9 @@ export class BetsConsumer implements OnModuleDestroy {
 
   private async moveToDeadLetter(message: ConsumeMessage, reason: string): Promise<void> {
     this.logger.error(
-      `Событие ${message.fields.routingKey} отправлено в очередь ошибок: ${reason}`,
+      `Event ${message.fields.routingKey} moved to the dead-letter queue: ${reason}`,
     );
-    // publish ждёт подтверждения брокера, и только потом исходное сообщение удаляется из очереди.
+    // publish waits for the broker to confirm, and only then is the original message removed from the queue.
     await this.rabbit.publish(DEAD_LETTER_EXCHANGE, message.fields.routingKey, message.content, {
       persistent: true,
       headers: { 'x-error': reason.slice(0, 1000) },
@@ -90,7 +90,7 @@ export class BetsConsumer implements OnModuleDestroy {
     }
   }
 
-  /** Пауза прерывается при остановке сервиса, чтобы не задерживать её. */
+  /** The pause is interrupted on shutdown so that it does not delay it. */
   private async pause(): Promise<void> {
     await sleep(RETRY_DELAY_MS, undefined, {
       signal: this.shutdown.signal,

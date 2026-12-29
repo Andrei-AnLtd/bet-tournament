@@ -1,6 +1,6 @@
 import { connect, createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 
-/** Прокси перед базой: позволяет «уронить» её посреди теста и поднять обратно. */
+/** A proxy in front of a server: lets a test take it down and bring it back up. */
 export class TcpProxy {
   private server?: Server;
   private readonly sockets = new Set<Socket>();
@@ -32,7 +32,7 @@ export class TcpProxy {
     return this.port;
   }
 
-  /** Соединения остаются открытыми, но данные не идут: так выглядит зависшая база. */
+  /** Connections stay open but no data flows: this is what a hung database looks like. */
   freeze(): void {
     this.frozen = true;
     this.sockets.forEach((socket) => socket.pause());

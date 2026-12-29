@@ -13,14 +13,14 @@ import {
 } from './bet-event.js';
 import { calculatePoints } from './points.js';
 
-/** Выигрыш больше миллиарда долларов - это ошибка источника, а не удача. */
+/** A win of more than a billion dollars is a source error, not luck. */
 const MAX_POINTS_PER_BET = 1_000_000_000;
 
 /**
- * Начисляет и снимает очки. Каждое событие обрабатывается в одной транзакции.
+ * Adds and removes points. Each event is processed in a single transaction.
  *
- * Строки всегда блокируются в одном порядке: сначала ставка, потом счёт игрока.
- * Поэтому параллельные события не могут заблокировать друг друга.
+ * Rows are always locked in the same order: the bet first, then the player score.
+ * This way concurrent events cannot deadlock each other.
  */
 @Injectable()
 export class BetsService {
@@ -41,16 +41,16 @@ export class BetsService {
   private async settle(bet: BetSettled): Promise<void> {
     const usdRate = this.rates.get(bet.currency);
     if (!usdRate) {
-      throw new InvalidEventError(`Нет курса для валюты ${bet.currency}`);
+      throw new InvalidEventError(`No rate for currency ${bet.currency}`);
     }
     const basis = this.config.get('POINTS_BASIS', { infer: true });
     const points = calculatePoints({ ...bet, usdRate, basis });
     if (Number(points) > MAX_POINTS_PER_BET) {
-      throw new InvalidEventError(`Слишком большой выигрыш: ${bet.winAmount} ${bet.currency}`);
+      throw new InvalidEventError(`Win amount is too large: ${bet.winAmount} ${bet.currency}`);
     }
 
     await this.dataSource.transaction(async (tx) => {
-      // Новая это ставка или повтор, решает первичный ключ, даже если события пришли одновременно.
+      // The primary key decides whether the bet is new or a duplicate, even if events arrive at the same time.
       const inserted: unknown[] = await tx.query(
         `INSERT INTO bets
            (bet_id, status, player_id, currency, stake, win_amount, usd_rate, points, settled_at)
@@ -88,10 +88,10 @@ export class BetsService {
 
   private async rollback({ betId }: BetRollback): Promise<void> {
     await this.dataSource.transaction(async (tx) => {
-      // Один запрос на все случаи:
-      //   ставки ещё нет   - запоминаем отмену, пришедший позже расчёт ничего не начислит;
-      //   ставка засчитана - отменяем и узнаём, сколько очков и у кого снять;
-      //   уже отменена     - ничего не меняем, запрос не вернёт строк.
+      // One query covers all cases:
+      //   no bet yet       - remember the rollback, a bet settled later will earn nothing;
+      //   bet is settled   - cancel it and find out how many points to remove and from whom;
+      //   already canceled - change nothing, the query returns no rows.
       const [bet]: { player_id: string; points: string }[] = await tx.query(
         `INSERT INTO bets (bet_id, status) VALUES ($1, 'rolled_back')
          ON CONFLICT (bet_id) DO UPDATE SET status = 'rolled_back'
@@ -107,8 +107,8 @@ export class BetsService {
   }
 
   private async takePointsBack(tx: EntityManager, playerId: string, points: string): Promise<void> {
-    // Блокировка нужна отдельным запросом: следующий увидит все ставки, сохранённые до неё.
-    // Иначе при параллельных событиях reached_at мог бы посчитаться по устаревшим данным.
+    // The lock must be a separate query: the next one then sees every bet saved before it.
+    // Otherwise concurrent events could make reached_at be calculated from stale data.
     await tx.query('SELECT 1 FROM player_scores WHERE player_id = $1 FOR UPDATE', [playerId]);
     await tx.query(
       `UPDATE player_scores SET
@@ -123,8 +123,8 @@ export class BetsService {
   }
 
   /**
-   * Тот же betId с другими данными - не повтор доставки, а ошибка источника.
-   * Если отмена пришла раньше расчёта, данных ставки ещё нет и сравнивать не с чем.
+   * The same betId with different data is a source error, not a repeated delivery.
+   * If the rollback came before the bet, there is no bet data yet and nothing to compare with.
    */
   private async assertSameBet(tx: EntityManager, bet: BetSettled): Promise<void> {
     const [saved]: { same: boolean }[] = await tx.query(
@@ -136,7 +136,7 @@ export class BetsService {
       [bet.betId, bet.playerId, bet.currency, bet.stake, bet.winAmount, bet.settledAt],
     );
     if (!saved.same) {
-      throw new InvalidEventError(`Ставка ${bet.betId} уже сохранена с другими данными`);
+      throw new InvalidEventError(`Bet ${bet.betId} is already saved with different data`);
     }
   }
 }

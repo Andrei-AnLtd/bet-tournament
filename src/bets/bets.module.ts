@@ -16,7 +16,7 @@ import { exchanges, queues } from './topology.js';
         queues,
         prefetchCount: 10,
         enableDirectReplyTo: false,
-        // Если очередь удалили, создать её заново и продолжить приём.
+        // If the queue is deleted, create it again and keep consuming.
         recoverFromBrokerCancellation: true,
       }),
     }),

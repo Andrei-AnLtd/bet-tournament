@@ -1,7 +1,7 @@
 {
   "name": "bet-tournament",
   "version": "1.0.0",
-  "description": "Турнир на ставках: NestJS + PostgreSQL + RabbitMQ",
+  "description": "Betting tournament: NestJS + PostgreSQL + RabbitMQ",
   "private": true,
   "license": "UNLICENSED",
   "type": "module",

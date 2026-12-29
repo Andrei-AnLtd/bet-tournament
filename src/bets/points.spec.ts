@@ -10,20 +10,20 @@ describe('calculatePoints', () => {
     ['0.99', '0'],
     ['1', '1'],
     ['0', '0'],
-  ])('начисляет за полные доллары: %s USD', (winAmount, expected) => {
+  ])('gives points for full dollars: %s USD', (winAmount, expected) => {
     expect(points(winAmount)).toBe(expected);
   });
 
-  it('округляет после конвертации, а не до неё', () => {
+  it('rounds after the conversion, not before it', () => {
     expect(points('10.99', '1.08')).toBe('11'); // 11.8692
   });
 
-  it('не теряет очко из-за float: 100 * 0.29 = 28.999999999999996', () => {
+  it('does not lose a point because of float: 100 * 0.29 = 28.999999999999996', () => {
     expect(100 * 0.29).toBeLessThan(29);
     expect(points('100', '0.29')).toBe('29');
   });
 
-  it('не округляет вверх на границе доллара при длинных дробях', () => {
+  it('does not round up at a dollar boundary with long fractions', () => {
     expect(points('999999999999.999999999999999999', '1')).toBe('999999999999');
     expect(points('0.999999999999999999', '1.000000000000000001')).toBe('0');
   });
@@ -32,11 +32,11 @@ describe('calculatePoints', () => {
     const net = (stake: string, winAmount: string) =>
       calculatePoints({ stake, winAmount, usdRate: '1', basis: 'net_win' });
 
-    it('засчитывает только заработанное', () => {
+    it('counts only the profit', () => {
       expect(net('1000', '1010')).toBe('10');
     });
 
-    it('не даёт очков за возврат ставки и не уходит в минус', () => {
+    it('gives no points for a refunded stake and never goes below zero', () => {
       expect(net('100', '100')).toBe('0');
       expect(net('100', '40')).toBe('0');
     });

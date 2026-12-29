@@ -5,14 +5,14 @@ import { idSchema } from '../common/id.js';
 export const BET_SETTLED = 'bet.settled';
 export const BET_ROLLBACK = 'bet.rollback';
 
-// Типы полей в задании не указаны, поэтому числа тоже принимаются. Внутри сервиса всё строки.
+// The task does not specify field types, so numbers are accepted too. Inside the service everything is a string.
 const id = z.union([z.string(), z.int().nonnegative()]).transform(String).pipe(idSchema);
 
-// Ограничение длины отсекает значения вроде 1e1000000 до того, как начнутся вычисления.
-// 40 знаков после точки хватает и для маленьких чисел из JSON вроде 0.0012000000000000001.
+// The length limit rejects values like 1e1000000 before any calculation starts.
+// 40 decimal places are enough even for small JSON numbers like 0.0012000000000000001.
 const amount = z
   .union([z.string(), z.number().transform((value) => new Decimal(value).toFixed())])
-  .pipe(z.string().regex(/^\d{1,12}(\.\d{1,40})?$/, 'Ожидается неотрицательное десятичное число'));
+  .pipe(z.string().regex(/^\d{1,12}(\.\d{1,40})?$/, 'Expected a non-negative decimal number'));
 
 const settledSchema = z.object({
   betId: id,
@@ -23,7 +23,7 @@ const settledSchema = z.object({
   settledAt: z.iso.datetime({ offset: true }),
 });
 
-// Для отмены нужен только betId: игрок и очки берутся из сохранённой ставки.
+// A rollback only needs betId: the player and the points come from the saved bet.
 const rollbackSchema = z.object({ betId: id });
 
 export type BetSettled = z.infer<typeof settledSchema>;
@@ -31,12 +31,12 @@ export type BetRollback = z.infer<typeof rollbackSchema>;
 export type BetEvent =
   { type: typeof BET_SETTLED; data: BetSettled } | { type: typeof BET_ROLLBACK; data: BetRollback };
 
-/** Событие неверно само по себе: повтор не поможет, нужно разбираться вручную. */
+/** The event itself is invalid: retrying will not help, it needs manual investigation. */
 export class InvalidEventError extends Error {
   override name = 'InvalidEventError';
 }
 
-/** Тип события передаётся в routing key, тело точно соответствует схеме из задания. */
+/** The event type is passed in the routing key, the body matches the schema from the task exactly. */
 export function parseBetEvent(routingKey: string, content: Buffer): BetEvent {
   switch (routingKey) {
     case BET_SETTLED:
@@ -44,7 +44,7 @@ export function parseBetEvent(routingKey: string, content: Buffer): BetEvent {
     case BET_ROLLBACK:
       return { type: BET_ROLLBACK, data: parse(rollbackSchema, content) };
     default:
-      throw new InvalidEventError(`Неизвестный тип события: ${routingKey}`);
+      throw new InvalidEventError(`Unknown event type: ${routingKey}`);
   }
 }
 
@@ -53,7 +53,7 @@ function parse<T>(schema: z.ZodType<T>, content: Buffer): T {
   try {
     json = JSON.parse(content.toString('utf8'));
   } catch {
-    throw new InvalidEventError('Тело сообщения не JSON');
+    throw new InvalidEventError('Message body is not valid JSON');
   }
   const result = schema.safeParse(json);
   if (!result.success) {

@@ -1,8 +1,8 @@
 import { Decimal as BaseDecimal } from 'decimal.js';
 import type { PointsBasis } from '../config/config.js';
 
-// По умолчанию decimal.js хранит 20 значащих цифр. Произведение суммы на курс бывает длиннее,
-// и округление вверх на границе доллара дало бы лишнее очко.
+// By default decimal.js keeps 20 significant digits. An amount multiplied by a rate can be longer,
+// and rounding up at a dollar boundary would give an extra point.
 const Decimal = BaseDecimal.clone({ precision: 100 });
 
 interface PointsInput {
@@ -12,7 +12,7 @@ interface PointsInput {
   basis: PointsBasis;
 }
 
-/** Правило турнира: 1 очко за каждый полный 1 USD. Меняется только здесь. */
+/** Tournament rule: 1 point for each full 1 USD. This is the only place to change it. */
 export function calculatePoints({ stake, winAmount, usdRate, basis }: PointsInput): string {
   const won = basis === 'net_win' ? new Decimal(winAmount).minus(stake) : new Decimal(winAmount);
   return Decimal.max(won, 0).times(usdRate).floor().toFixed();

@@ -12,7 +12,7 @@ let db: DataSource;
 beforeAll(async () => {
   process.env.DATABASE_URL = await createDatabaseUrl();
   process.env.RABBITMQ_URL = inject('rabbitmqUrl');
-  // Настройки читаются при импорте модулей, поэтому импортируем их после подготовки окружения.
+  // Settings are read when modules are imported, so import them after preparing the environment.
   const { ConfigModule } = await import('../src/config/config.module.js');
   const { DatabaseModule } = await import('../src/database/database.module.js');
   const { LeaderboardModule } = await import('../src/leaderboard/leaderboard.module.js');
@@ -35,7 +35,7 @@ const get = async (playerId?: string): Promise<Leaderboard> => {
 const add = (playerId: string, points: number, reachedAt = '2026-01-15T12:00:00Z') =>
   db.query('INSERT INTO player_scores VALUES ($1, $2, $3)', [playerId, points, reachedAt]);
 
-it('без заголовка отдаёт только топ', async () => {
+it('returns only the top without the header', async () => {
   await add('alice', 10);
   expect(await get()).toEqual({
     top: [{ position: 1, playerId: 'alice', points: 10 }],
@@ -43,7 +43,7 @@ it('без заголовка отдаёт только топ', async () => {
   });
 });
 
-it('при равных очках выше тот, кто набрал их раньше, затем по playerId', async () => {
+it('equal points: whoever reached them earlier is higher, then by playerId', async () => {
   await add('late', 50, '2026-01-15T12:00:00.000002Z');
   await add('early', 50, '2026-01-15T12:00:00.000001Z');
   await add('b-same', 30);
@@ -53,7 +53,7 @@ it('при равных очках выше тот, кто набрал их р�
   expect((await get('late')).player?.position).toBe(2);
 });
 
-it('возвращает место игрока за пределами топ-100', async () => {
+it('returns the position of a player outside the top 100', async () => {
   for (let i = 1; i <= 150; i++) {
     await add(`p${i}`, 1000 - i);
   }
@@ -62,7 +62,7 @@ it('возвращает место игрока за пределами топ-
   expect(player).toEqual({ position: 150, playerId: 'p150', points: 850 });
 });
 
-it('место каждого игрока совпадает с порядком рейтинга', async () => {
+it('the position of every player matches the leaderboard order', async () => {
   const players = Array.from({ length: 150 }, (_, i) => ({
     id: `p${i}`,
     points: Math.floor(Math.random() * 5) + 1,
@@ -79,7 +79,7 @@ it('место каждого игрока совпадает с порядко�
   }
 });
 
-it('топ и место игрока не расходятся, если очки меняются посреди запроса', async () => {
+it('the top and the player position agree even if points change during the request', async () => {
   await add('alice', 10);
   const service = LeaderboardService.prototype as unknown as {
     getPlayer: (...args: unknown[]) => Promise<unknown>;
@@ -89,7 +89,7 @@ it('топ и место игрока не расходятся, если очк
     this: unknown,
     ...args
   ) {
-    await add('newcomer', 999); // топ уже прочитан, место игрока ещё нет
+    await add('newcomer', 999); // the top is already read, the player position is not
     return getPlayer.apply(this, args);
   });
 
@@ -100,16 +100,13 @@ it('топ и место игрока не расходятся, если очк
   expect((await get('alice')).player?.position).toBe(2);
 });
 
-it.each(['игрок', 'José', '玩家'])(
-  'находит игрока с именем не на латинице: %s',
-  async (playerId) => {
-    await add(playerId, 10);
-    const header = Buffer.from(playerId, 'utf8').toString('latin1'); // так UTF-8 идёт по сети
-    expect((await get(header)).player).toEqual({ position: 1, playerId, points: 10 });
-  },
-);
+it.each(['игрок', 'José', '玩家'])('finds a player with a non-Latin id: %s', async (playerId) => {
+  await add(playerId, 10);
+  const header = Buffer.from(playerId, 'utf8').toString('latin1'); // this is how UTF-8 travels over the network
+  expect((await get(header)).player).toEqual({ position: 1, playerId, points: 10 });
+});
 
-it('игрок без очков и неизвестный игрок не имеют места', async () => {
+it('a player without points and an unknown player have no position', async () => {
   await db.query(`INSERT INTO player_scores VALUES ('zero', 0, NULL)`);
   expect(await get('zero')).toEqual({
     top: [],
@@ -119,9 +116,9 @@ it('игрок без очков и неизвестный игрок не им�
 });
 
 it.each([
-  ['пустой', ''],
-  ['слишком длинный', 'x'.repeat(129)],
-  ['не в UTF-8', 'Jos\xe9'],
-])('отклоняет %s X-Player-Id', async (_name, playerId) => {
+  ['an empty', ''],
+  ['a too long', 'x'.repeat(129)],
+  ['a non-UTF-8', 'Jos\xe9'],
+])('rejects %s X-Player-Id', async (_name, playerId) => {
   await request(app.getHttpServer()).get('/leaderboard').set('X-Player-Id', playerId).expect(400);
 });

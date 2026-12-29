@@ -11,7 +11,7 @@ export class LeaderboardController {
     if (header === undefined) {
       return this.leaderboard.getLeaderboard();
     }
-    // Node.js читает заголовки как latin1, а клиенты отправляют UTF-8.
+    // Node.js reads headers as latin1, while clients send UTF-8.
     const playerId = idSchema.safeParse(Buffer.from(header, 'latin1').toString('utf8'));
     if (!playerId.success) {
       throw new BadRequestException(

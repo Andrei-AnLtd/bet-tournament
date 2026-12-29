@@ -3,7 +3,7 @@ import type { RabbitMQExchangeConfig, RabbitMQQueueConfig } from '@golevelup/nes
 export const BETS_EXCHANGE = 'bets';
 export const BETS_QUEUE = 'tournament.bet-events';
 
-/** Сюда попадают события, которые не удалось обработать. */
+/** Events that could not be processed end up here. */
 export const DEAD_LETTER_EXCHANGE = 'tournament.dead-letter';
 export const DEAD_LETTER_QUEUE = 'tournament.bet-events.dead-letter';
 

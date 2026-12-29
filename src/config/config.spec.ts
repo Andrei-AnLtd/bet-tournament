@@ -6,22 +6,22 @@ const required = {
 };
 
 describe('configSchema', () => {
-  it('по умолчанию начисляет за всю выплату', () => {
+  it('uses the full payout by default', () => {
     expect(configSchema.parse(required)).toMatchObject({ PORT: 3000, POINTS_BASIS: 'win_amount' });
   });
 
-  it('позволяет выбрать net_win', () => {
+  it('allows net_win', () => {
     const config = configSchema.parse({ ...required, POINTS_BASIS: 'net_win' });
     expect(config.POINTS_BASIS).toBe('net_win');
   });
 
   it.each([
-    ['нет адреса базы', { DATABASE_URL: undefined }],
-    ['нет адреса RabbitMQ', { RABBITMQ_URL: undefined }],
-    ['чужой протокол', { DATABASE_URL: 'http://localhost' }],
-    ['неизвестное правило начисления', { POINTS_BASIS: 'stake' }],
-    ['неверный порт', { PORT: 'abc' }],
-  ])('не принимает: %s', (_name, changes) => {
+    ['missing database URL', { DATABASE_URL: undefined }],
+    ['missing RabbitMQ URL', { RABBITMQ_URL: undefined }],
+    ['wrong protocol', { DATABASE_URL: 'http://localhost' }],
+    ['unknown points basis', { POINTS_BASIS: 'stake' }],
+    ['invalid port', { PORT: 'abc' }],
+  ])('rejects: %s', (_name, changes) => {
     expect(configSchema.safeParse({ ...required, ...changes }).success).toBe(false);
   });
 });

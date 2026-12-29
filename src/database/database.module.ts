@@ -4,22 +4,22 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import type { Config } from '../config/config.js';
 import { InitSchema1767000000000 } from './migrations/1767000000000-init-schema.js';
 
-/** Отдельные соединения для чтения рейтинга. */
+/** Separate connections for reading the leaderboard. */
 export const LEADERBOARD_DB = 'leaderboard';
 
 const connectionOptions = (config: ConfigService<Config, true>) => ({
   type: 'postgres' as const,
   url: config.get('DATABASE_URL', { infer: true }),
-  // Не меньше, чем событий в обработке одновременно (prefetchCount).
+  // At least as many as the events processed at the same time (prefetchCount).
   poolSize: 10,
   connectTimeoutMS: 5000,
-  // Если база зависла, запрос завершится ошибкой, а не будет ждать вечно.
+  // If the database hangs, the query fails instead of waiting forever.
   extra: { query_timeout: 5000 },
 });
 
 /**
- * Два пула соединений: наплыв запросов к рейтингу занимает только свои соединения
- * и не мешает начислять очки.
+ * Two connection pools: a surge of leaderboard requests uses only its own connections
+ * and does not get in the way of scoring.
  */
 @Module({
   imports: [

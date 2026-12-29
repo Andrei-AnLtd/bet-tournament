@@ -57,58 +57,58 @@ beforeEach(async () => {
 afterEach(() => expectScoresMatchBets(db));
 afterAll(() => db.destroy());
 
-describe('начисление', () => {
-  it('складывает очки за ставки в разных валютах', async () => {
+describe('scoring', () => {
+  it('adds up points for bets in different currencies', async () => {
     await settle('b1', '25.99');
     await settle('b2', '100', { currency: 'EUR' });
     expect((await score()).points).toBe(25 + 108);
   });
 
-  it('сохраняет вместе со ставкой курс, по которому она посчитана', async () => {
+  it('saves the rate used for the bet together with the bet', async () => {
     await settle('b1', '100', { currency: 'EUR' });
     expect(await db.query('SELECT usd_rate, points FROM bets')).toEqual([
       { usd_rate: '1.08', points: '108' },
     ]);
   });
 
-  it('не даёт очков за проигранную ставку', async () => {
+  it('gives no points for a lost bet', async () => {
     await settle('b1', '0');
     expect((await score()).points).toBe(0);
   });
 
-  it('в режиме net_win засчитывает только заработанное', async () => {
+  it('counts only the profit in net_win mode', async () => {
     await settle('b1', '1010', { stake: '1000' }, createService('net_win', '1.08'));
     expect((await score()).points).toBe(10);
   });
 
-  it('отклоняет валюту без курса и ничего не сохраняет', async () => {
+  it('rejects a currency without a rate and saves nothing', async () => {
     await expect(settle('b1', '10', { currency: 'XXX' })).rejects.toThrow(InvalidEventError);
     expect(await db.query('SELECT * FROM bets')).toEqual([]);
   });
 });
 
-describe('пределы', () => {
-  it('отклоняет выигрыш больше миллиарда долларов', async () => {
+describe('limits', () => {
+  it('rejects a win of more than a billion dollars', async () => {
     await settle('b1', '1000000000');
     await expect(settle('b2', '1000000001')).rejects.toThrow(InvalidEventError);
     expect((await score()).points).toBe(1_000_000_000);
   });
 });
 
-describe('повторы', () => {
-  it('засчитывает одну ставку один раз', async () => {
+describe('duplicates', () => {
+  it('counts a bet only once', async () => {
     await settle('b1', '25');
     await settle('b1', '25.00', { settledAt: '2026-01-15T15:00:00+03:00' });
     expect((await score()).points).toBe(25);
   });
 
   it.each([
-    ['выигрыш', { winAmount: '99' }],
-    ['ставка', { stake: '11' }],
-    ['валюта', { currency: 'EUR' }],
-    ['игрок', { playerId: 'bob' }],
-    ['время', { settledAt: '2026-01-16T12:00:00Z' }],
-  ])('тот же betId, но другие данные (%s): остаётся первая ставка', async (_name, changes) => {
+    ['win amount', { winAmount: '99' }],
+    ['stake', { stake: '11' }],
+    ['currency', { currency: 'EUR' }],
+    ['player', { playerId: 'bob' }],
+    ['time', { settledAt: '2026-01-16T12:00:00Z' }],
+  ])('same betId with different data (%s): the first bet stays', async (_name, changes) => {
     await settle('b1', '25');
     await expect(settle('b1', '25', changes)).rejects.toThrow(InvalidEventError);
     expect((await score()).points).toBe(25);
@@ -116,8 +116,8 @@ describe('повторы', () => {
   });
 });
 
-describe('отмена', () => {
-  it('снимает очки только отменённой ставки, повторная отмена ничего не меняет', async () => {
+describe('rollback', () => {
+  it('removes points of the canceled bet only, a repeated rollback changes nothing', async () => {
     await settle('b1', '25');
     await settle('b2', '10');
     await rollback('b1');
@@ -125,41 +125,41 @@ describe('отмена', () => {
     expect((await score()).points).toBe(10);
   });
 
-  it('пришла раньше расчёта: ставка не засчитывается', async () => {
+  it('arrives before the bet: the bet is not counted', async () => {
     await rollback('b1');
     await settle('b1', '25');
     expect((await score()).points).toBe(0);
   });
 
-  it('после неё расчёт с другими данными не проходит молча', async () => {
+  it('does not let a bet with different data pass silently afterwards', async () => {
     await settle('b1', '25');
     await rollback('b1');
     await expect(settle('b1', '99')).rejects.toThrow(InvalidEventError);
     expect((await score()).points).toBe(0);
   });
 
-  it('не мешает набирать очки дальше, даже если счёт дошёл до нуля', async () => {
+  it('lets the player keep earning points even after the score drops to zero', async () => {
     await settle('b1', '25');
     await rollback('b1');
     await settle('b2', '10', { settledAt: '2026-01-15T09:00:00Z' });
     expect(await score()).toEqual({ points: 10, reachedAt: '2026-01-15T09:00:00.000Z' });
   });
 
-  it('окончательна: повторный расчёт очки не возвращает', async () => {
+  it('is final: settling the bet again does not return the points', async () => {
     await settle('b1', '25');
     await rollback('b1');
     await settle('b1', '25');
     expect((await score()).points).toBe(0);
   });
 
-  it('снимает ровно начисленное, даже если курс изменился', async () => {
+  it('removes exactly what was given, even if the rate has changed', async () => {
     await settle('b1', '100', { currency: 'EUR' });
     await settle('b2', '5');
     await rollback('b1', createService('win_amount', '1.50'));
     expect((await score()).points).toBe(5);
   });
 
-  it('возвращает время набора очков, как будто отменённой ставки не было', async () => {
+  it('restores the time the score was reached, as if the canceled bet never existed', async () => {
     await settle('b1', '10', { settledAt: '2026-01-15T10:00:00Z' });
     await settle('b2', '10', { settledAt: '2026-01-15T18:00:00Z' });
     expect((await score()).reachedAt).toBe('2026-01-15T18:00:00.000Z');
@@ -168,8 +168,8 @@ describe('отмена', () => {
   });
 });
 
-describe('сбой посреди записи', () => {
-  it('не оставляет ставку без очков', async () => {
+describe('failure in the middle of a write', () => {
+  it('does not leave a bet without points', async () => {
     await settle('b1', '10');
     await db.query('ALTER TABLE player_scores ADD CONSTRAINT broken CHECK (points < 100)');
     try {
@@ -179,31 +179,31 @@ describe('сбой посреди записи', () => {
     }
     expect(await db.query('SELECT bet_id FROM bets')).toEqual([{ bet_id: 'b1' }]);
 
-    await settle('b2', '500'); // повтор доставки проходит как обычно
+    await settle('b2', '500'); // a redelivery works as usual
     expect((await score()).points).toBe(510);
   });
 });
 
-describe('параллельная обработка', () => {
-  it('50 копий одного события дают очки один раз', async () => {
+describe('concurrent processing', () => {
+  it('50 copies of one event give points once', async () => {
     await Promise.all(Array.from({ length: 50 }, () => settle('b1', '25')));
     expect((await score()).points).toBe(25);
   });
 
-  it('50 копий одной отмены снимают очки один раз', async () => {
+  it('50 copies of one rollback remove points once', async () => {
     await settle('b1', '25');
     await settle('b2', '100');
     await Promise.all(Array.from({ length: 50 }, () => rollback('b1')));
     expect((await score()).points).toBe(100);
   });
 
-  it('200 ставок одного игрока складываются без потерь', async () => {
+  it('200 bets of one player add up without losses', async () => {
     await Promise.all(Array.from({ length: 200 }, (_, i) => settle(`b${i}`, '3')));
     expect((await score()).points).toBe(600);
   });
 
-  it('расчёты, отмены и дубли вперемешку: у каждого игрока верные очки при любом порядке', async () => {
-    // 300 ставок трёх игроков, каждая третья отменена, все события пришли дважды.
+  it('mixed bets, rollbacks and duplicates: every player has correct points in any order', async () => {
+    // 300 bets by three players, every third one is canceled, every event arrives twice.
     const expected: Record<string, number> = { alice: 0, bob: 0, carol: 0 };
     const events = Array.from({ length: 300 }, (_, i) => {
       const playerId = Object.keys(expected)[i % 3];
@@ -227,12 +227,12 @@ describe('параллельная обработка', () => {
     }
   });
 
-  it('две отмены одновременно: время набора очков считается по свежим данным', async () => {
+  it('two simultaneous rollbacks: the time the score was reached is based on fresh data', async () => {
     await settle('b1', '10', { settledAt: '2026-01-15T10:00:00Z' });
     await settle('b2', '10', { settledAt: '2026-01-15T18:00:00Z' });
     await settle('b3', '10', { settledAt: '2026-01-15T20:00:00Z' });
 
-    // Держим счёт игрока, пока обе отмены не встанут в ожидание: так они точно пересекутся.
+    // Hold the player score until both rollbacks are waiting: this guarantees that they overlap.
     let rollbacks: Promise<unknown> = Promise.resolve();
     await db.transaction(async (tx) => {
       await tx.query(`SELECT 1 FROM player_scores WHERE player_id = 'alice' FOR UPDATE`);

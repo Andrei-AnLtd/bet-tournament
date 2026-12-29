@@ -5,7 +5,7 @@ services:
       POSTGRES_USER: tournament
       POSTGRES_PASSWORD: tournament
       POSTGRES_DB: tournament
-    # 127.0.0.1: порты видны только на этом компьютере, а localhost не зависает в Docker Desktop на Windows.
+    # 127.0.0.1: ports are visible only on this machine, and localhost does not hang in Docker Desktop on Windows.
     ports:
       - '127.0.0.1:5432:5432'
     volumes:
@@ -18,7 +18,7 @@ services:
 
   rabbitmq:
     image: rabbitmq:4-management-alpine
-    # Постоянное имя узла: иначе после пересоздания контейнера брокер не найдёт свои данные.
+    # Fixed node name: otherwise the broker cannot find its data after the container is recreated.
     hostname: rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: tournament
@@ -56,7 +56,7 @@ services:
       timeout: 3s
       retries: 20
 
-  # Запускается вручную: docker compose run --rm producer
+  # Run manually: docker compose run --rm producer
   producer:
     build: .
     image: bet-tournament

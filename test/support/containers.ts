@@ -9,10 +9,10 @@ declare module 'vitest' {
   }
 }
 
-// В Docker Desktop на Windows новые соединения через localhost (IPv6) иногда зависают.
+// In Docker Desktop on Windows, new connections via localhost (IPv6) sometimes hang.
 const viaIpv4 = (url: string) => url.replace('localhost', '127.0.0.1');
 
-/** Поднимает настоящие PostgreSQL и RabbitMQ один раз на все тесты. */
+/** Starts real PostgreSQL and RabbitMQ once for all tests. */
 export default async function setup(project: TestProject) {
   const [postgres, rabbitmq] = await Promise.all([
     new PostgreSqlContainer('postgres:18-alpine').start(),

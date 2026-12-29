@@ -1,6 +1,6 @@
 /**
- * Проверка сервиса целиком: отправляет события в RabbitMQ и сверяет очки через GET /leaderboard.
- * Запуск: npm run produce [-- количество случайных ставок]
+ * End-to-end check: sends events to RabbitMQ and compares the points via GET /leaderboard.
+ * Usage: npm run produce [-- number of random bets]
  */
 import { setTimeout as sleep } from 'node:timers/promises';
 import { connect } from 'amqplib';
@@ -18,26 +18,26 @@ const env = configSchema
   .parse(process.env);
 const betCount = z.coerce.number().int().min(0).max(100_000).default(1000).parse(process.argv[2]);
 
-// Свой префикс у каждого запуска, чтобы повторная проверка не мешала предыдущей.
+// Each run has its own prefix, so a repeated check does not interfere with the previous one.
 const run = `run${Date.now()}`;
 const demo = demoScenario(run, env.POINTS_BASIS);
 const bulk = bulkScenario(run, env.POINTS_BASIS, betCount);
 const events = [...demo.events, ...bulk.events];
 const expected = new Map([...demo.expected, ...bulk.expected]);
 
-await getLeaderboard(); // сервис запущен, значит очередь уже создана
+await getLeaderboard(); // the service is running, so the queue already exists
 await publish(events);
-console.log(`Отправлено событий: ${events.length}. Жду обработки...`);
+console.log(`Events sent: ${events.length}. Waiting for processing...`);
 
 const mismatches = await waitForExpectedPoints();
 
 console.table((await getLeaderboard()).top.slice(0, 10));
 if (mismatches.length > 0) {
   console.table(mismatches);
-  console.error(`ОШИБКА: очки не совпали у ${mismatches.length} из ${expected.size} игроков`);
+  console.error(`ERROR: points do not match for ${mismatches.length} of ${expected.size} players`);
   process.exitCode = 1;
 } else {
-  console.log(`OK: очки совпали у всех игроков (${expected.size})`);
+  console.log(`OK: points match for all players (${expected.size})`);
 }
 
 async function publish(events: ProducedEvent[]): Promise<void> {
@@ -52,7 +52,7 @@ async function publish(events: ProducedEvent[]): Promise<void> {
   await connection.close();
 }
 
-/** Очки должны совпасть дважды подряд: так видно и повтор, который обработан последним. */
+/** Points must match twice in a row: this also catches a duplicate that is processed last. */
 async function waitForExpectedPoints() {
   const deadline = Date.now() + TIMEOUT_MS;
   let previousMatched = false;
@@ -83,7 +83,7 @@ async function getLeaderboard(playerId?: string): Promise<Leaderboard> {
     headers: playerId ? { 'X-Player-Id': playerId } : {},
   });
   if (!response.ok) {
-    throw new Error(`GET /leaderboard вернул ${response.status}`);
+    throw new Error(`GET /leaderboard returned ${response.status}`);
   }
   return (await response.json()) as Leaderboard;
 }
