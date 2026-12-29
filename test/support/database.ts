@@ -1,0 +1,49 @@
+import { randomUUID } from 'node:crypto';
+import { DataSource } from 'typeorm';
+import { inject } from 'vitest';
+import { InitSchema1767000000000 } from '../../src/database/migrations/1767000000000-init-schema.js';
+
+/** Отдельная пустая база для каждого файла тестов, чтобы они не мешали друг другу. */
+export async function createDatabaseUrl(): Promise<string> {
+  const url = new URL(inject('postgresUrl'));
+  const name = `test_${randomUUID().replaceAll('-', '')}`;
+  const admin = await new DataSource({
+    type: 'postgres',
+    url: url.href,
+  }).initialize();
+  await admin.query(`CREATE DATABASE ${name}`);
+  await admin.destroy();
+  url.pathname = name;
+  return url.href;
+}
+
+export async function connect(url: string): Promise<DataSource> {
+  return new DataSource({
+    type: 'postgres',
+    url,
+    migrations: [InitSchema1767000000000],
+    migrationsRun: true,
+    poolSize: 20,
+  }).initialize();
+}
+
+export async function clean(db: DataSource): Promise<void> {
+  await db.query('TRUNCATE bets, player_scores');
+}
+
+/** Главное правило: счёт каждого игрока равен сумме очков его действующих ставок. */
+export async function expectScoresMatchBets(db: DataSource): Promise<void> {
+  const broken: unknown[] = await db.query(`
+    WITH expected AS (
+      SELECT player_id, sum(points) AS points, max(settled_at) AS reached_at
+      FROM bets WHERE status = 'settled' AND points > 0
+      GROUP BY player_id
+    ), actual AS (
+      SELECT * FROM player_scores WHERE points > 0
+    )
+    SELECT * FROM expected FULL JOIN actual USING (player_id)
+    WHERE expected.points IS DISTINCT FROM actual.points
+       OR expected.reached_at IS DISTINCT FROM actual.reached_at
+  `);
+  expect(broken).toEqual([]);
+}
