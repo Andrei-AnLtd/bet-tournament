@@ -26,6 +26,12 @@ describe('parseBetEvent', () => {
     });
   });
 
+  it('принимает число с погрешностью float: 0.1 * 0.012', () => {
+    expect(settled({ winAmount: 0.1 * 0.012 }).data).toMatchObject({
+      winAmount: '0.0012000000000000001',
+    });
+  });
+
   it('не различает регистр валюты и пропускает незнакомые поля', () => {
     expect(settled({ currency: 'eur', extra: true }).data).toEqual(valid);
   });
@@ -37,17 +43,28 @@ describe('parseBetEvent', () => {
     ['не число', { stake: 'много' }],
     ['нет игрока', { playerId: undefined }],
     ['пустой betId', { betId: '' }],
+    ['недопустимые символы в betId', { betId: 'bet\u0000' }],
     ['дата без часового пояса', { settledAt: '2026-01-15T12:00:00' }],
   ])('отклоняет: %s', (_name, changes) => {
     expect(() => settled(changes)).toThrow(InvalidEventError);
   });
 
-  it('отклоняет не JSON', () => {
-    expect(() => parseBetEvent(BET_SETTLED, Buffer.from('{oops'))).toThrow(InvalidEventError);
+  it.each([
+    ['не JSON', Buffer.from('{oops')],
+    ['пустое тело', Buffer.alloc(0)],
+    ['не UTF-8 внутри id', Buffer.from('{"betId":"Jos\xe9"}', 'latin1')],
+    ['число, которое JSON прочитает неточно', Buffer.from('{"betId":9007199254740993}')],
+  ])('отклоняет тело: %s', (_name, body) => {
+    expect(() => parseBetEvent(BET_ROLLBACK, body)).toThrow(InvalidEventError);
   });
 
   it('отклоняет неизвестный тип события', () => {
     expect(() => parseBetEvent('bet.placed', Buffer.from('{}'))).toThrow(InvalidEventError);
+  });
+
+  it('принимает отмену со всеми полями из задания', () => {
+    const event = parseBetEvent(BET_ROLLBACK, Buffer.from(JSON.stringify(valid)));
+    expect(event).toEqual({ type: BET_ROLLBACK, data: { betId: 'bet-1' } });
   });
 
   it('для отмены достаточно betId', () => {

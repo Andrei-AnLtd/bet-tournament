@@ -23,8 +23,23 @@ export async function connect(url: string): Promise<DataSource> {
     url,
     migrations: [InitSchema1767000000000],
     migrationsRun: true,
-    poolSize: 20,
+    poolSize: 10,
+    connectTimeoutMS: 5000,
   }).initialize();
+}
+
+/** Включает режим «только чтение», как при переключении на резервную базу, и рвёт соединения. */
+export async function setReadOnly(databaseUrl: string, readOnly: boolean): Promise<void> {
+  const name = new URL(databaseUrl).pathname.slice(1);
+  const admin = await new DataSource({
+    type: 'postgres',
+    url: inject('postgresUrl'),
+  }).initialize();
+  await admin.query(`ALTER DATABASE ${name} SET default_transaction_read_only = ${readOnly}`);
+  await admin.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1', [
+    name,
+  ]);
+  await admin.destroy();
 }
 
 export async function clean(db: DataSource): Promise<void> {

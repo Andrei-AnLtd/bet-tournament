@@ -1,19 +1,18 @@
 import { Decimal } from 'decimal.js';
 import { z } from 'zod';
+import { idSchema } from '../common/id.js';
 
 export const BET_SETTLED = 'bet.settled';
 export const BET_ROLLBACK = 'bet.rollback';
 
 // Типы полей в задании не указаны, поэтому числа тоже принимаются. Внутри сервиса всё строки.
-const id = z
-  .union([z.string(), z.int().nonnegative()])
-  .transform(String)
-  .pipe(z.string().min(1).max(128));
+const id = z.union([z.string(), z.int().nonnegative()]).transform(String).pipe(idSchema);
 
 // Ограничение длины отсекает значения вроде 1e1000000 до того, как начнутся вычисления.
+// 40 знаков после точки хватает и для маленьких чисел из JSON вроде 0.0012000000000000001.
 const amount = z
   .union([z.string(), z.number().transform((value) => new Decimal(value).toFixed())])
-  .pipe(z.string().regex(/^\d{1,12}(\.\d{1,18})?$/, 'Ожидается неотрицательное десятичное число'));
+  .pipe(z.string().regex(/^\d{1,12}(\.\d{1,40})?$/, 'Ожидается неотрицательное десятичное число'));
 
 const settledSchema = z.object({
   betId: id,

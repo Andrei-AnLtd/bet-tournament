@@ -2,8 +2,8 @@ import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
-import { inject } from 'vitest';
-import type { Leaderboard } from '../src/leaderboard/leaderboard.service.js';
+import { inject, vi } from 'vitest';
+import { LeaderboardService, type Leaderboard } from '../src/leaderboard/leaderboard.service.js';
 import { clean, createDatabaseUrl } from './support/database.js';
 
 let app: INestApplication;
@@ -63,7 +63,7 @@ it('возвращает место игрока за пределами топ-
 });
 
 it('место каждого игрока совпадает с порядком рейтинга', async () => {
-  const players = Array.from({ length: 80 }, (_, i) => ({
+  const players = Array.from({ length: 150 }, (_, i) => ({
     id: `p${i}`,
     points: Math.floor(Math.random() * 5) + 1,
     at: new Date(Date.UTC(2026, 0, 1, 0, 0, Math.floor(Math.random() * 5))).toISOString(),
@@ -73,11 +73,41 @@ it('место каждого игрока совпадает с порядко�
   }
   players.sort((a, b) => b.points - a.points || a.at.localeCompare(b.at) || (a.id < b.id ? -1 : 1));
   const { top } = await get();
-  expect(top.map((entry) => entry.playerId)).toEqual(players.map(({ id }) => id));
-  for (const entry of top) {
-    expect((await get(entry.playerId)).player).toEqual(entry);
+  expect(top.map((entry) => entry.playerId)).toEqual(players.slice(0, 100).map(({ id }) => id));
+  for (const [index, { id }] of players.entries()) {
+    expect((await get(id)).player?.position).toBe(index + 1);
   }
 });
+
+it('топ и место игрока не расходятся, если очки меняются посреди запроса', async () => {
+  await add('alice', 10);
+  const service = LeaderboardService.prototype as unknown as {
+    getPlayer: (...args: unknown[]) => Promise<unknown>;
+  };
+  const getPlayer = service.getPlayer;
+  const spy = vi.spyOn(service, 'getPlayer').mockImplementation(async function (
+    this: unknown,
+    ...args
+  ) {
+    await add('newcomer', 999); // топ уже прочитан, место игрока ещё нет
+    return getPlayer.apply(this, args);
+  });
+
+  const { top, player } = await get('alice');
+  spy.mockRestore();
+  expect(top).toEqual([{ position: 1, playerId: 'alice', points: 10 }]);
+  expect(player).toEqual(top[0]);
+  expect((await get('alice')).player?.position).toBe(2);
+});
+
+it.each(['игрок', 'José', '玩家'])(
+  'находит игрока с именем не на латинице: %s',
+  async (playerId) => {
+    await add(playerId, 10);
+    const header = Buffer.from(playerId, 'utf8').toString('latin1'); // так UTF-8 идёт по сети
+    expect((await get(header)).player).toEqual({ position: 1, playerId, points: 10 });
+  },
+);
 
 it('игрок без очков и неизвестный игрок не имеют места', async () => {
   await db.query(`INSERT INTO player_scores VALUES ('zero', 0, NULL)`);
@@ -91,6 +121,7 @@ it('игрок без очков и неизвестный игрок не им�
 it.each([
   ['пустой', ''],
   ['слишком длинный', 'x'.repeat(129)],
+  ['не в UTF-8', 'Jos\xe9'],
 ])('отклоняет %s X-Player-Id', async (_name, playerId) => {
   await request(app.getHttpServer()).get('/leaderboard').set('X-Player-Id', playerId).expect(400);
 });

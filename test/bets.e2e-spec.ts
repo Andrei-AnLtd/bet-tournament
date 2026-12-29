@@ -64,6 +64,13 @@ describe('начисление', () => {
     expect((await score()).points).toBe(25 + 108);
   });
 
+  it('сохраняет вместе со ставкой курс, по которому она посчитана', async () => {
+    await settle('b1', '100', { currency: 'EUR' });
+    expect(await db.query('SELECT usd_rate, points FROM bets')).toEqual([
+      { usd_rate: '1.08', points: '108' },
+    ]);
+  });
+
   it('не даёт очков за проигранную ставку', async () => {
     await settle('b1', '0');
     expect((await score()).points).toBe(0);
@@ -80,6 +87,14 @@ describe('начисление', () => {
   });
 });
 
+describe('пределы', () => {
+  it('отклоняет выигрыш больше миллиарда долларов', async () => {
+    await settle('b1', '1000000000');
+    await expect(settle('b2', '1000000001')).rejects.toThrow(InvalidEventError);
+    expect((await score()).points).toBe(1_000_000_000);
+  });
+});
+
 describe('повторы', () => {
   it('засчитывает одну ставку один раз', async () => {
     await settle('b1', '25');
@@ -88,7 +103,9 @@ describe('повторы', () => {
   });
 
   it.each([
-    ['сумма', { winAmount: '99' }],
+    ['выигрыш', { winAmount: '99' }],
+    ['ставка', { stake: '11' }],
+    ['валюта', { currency: 'EUR' }],
     ['игрок', { playerId: 'bob' }],
     ['время', { settledAt: '2026-01-16T12:00:00Z' }],
   ])('тот же betId, но другие данные (%s): остаётся первая ставка', async (_name, changes) => {
@@ -114,6 +131,20 @@ describe('отмена', () => {
     expect((await score()).points).toBe(0);
   });
 
+  it('после неё расчёт с другими данными не проходит молча', async () => {
+    await settle('b1', '25');
+    await rollback('b1');
+    await expect(settle('b1', '99')).rejects.toThrow(InvalidEventError);
+    expect((await score()).points).toBe(0);
+  });
+
+  it('не мешает набирать очки дальше, даже если счёт дошёл до нуля', async () => {
+    await settle('b1', '25');
+    await rollback('b1');
+    await settle('b2', '10', { settledAt: '2026-01-15T09:00:00Z' });
+    expect(await score()).toEqual({ points: 10, reachedAt: '2026-01-15T09:00:00.000Z' });
+  });
+
   it('окончательна: повторный расчёт очки не возвращает', async () => {
     await settle('b1', '25');
     await rollback('b1');
@@ -137,10 +168,33 @@ describe('отмена', () => {
   });
 });
 
+describe('сбой посреди записи', () => {
+  it('не оставляет ставку без очков', async () => {
+    await settle('b1', '10');
+    await db.query('ALTER TABLE player_scores ADD CONSTRAINT broken CHECK (points < 100)');
+    try {
+      await expect(settle('b2', '500')).rejects.toThrow('broken');
+    } finally {
+      await db.query('ALTER TABLE player_scores DROP CONSTRAINT broken');
+    }
+    expect(await db.query('SELECT bet_id FROM bets')).toEqual([{ bet_id: 'b1' }]);
+
+    await settle('b2', '500'); // повтор доставки проходит как обычно
+    expect((await score()).points).toBe(510);
+  });
+});
+
 describe('параллельная обработка', () => {
   it('50 копий одного события дают очки один раз', async () => {
     await Promise.all(Array.from({ length: 50 }, () => settle('b1', '25')));
     expect((await score()).points).toBe(25);
+  });
+
+  it('50 копий одной отмены снимают очки один раз', async () => {
+    await settle('b1', '25');
+    await settle('b2', '100');
+    await Promise.all(Array.from({ length: 50 }, () => rollback('b1')));
+    expect((await score()).points).toBe(100);
   });
 
   it('200 ставок одного игрока складываются без потерь', async () => {
@@ -148,16 +202,29 @@ describe('параллельная обработка', () => {
     expect((await score()).points).toBe(600);
   });
 
-  it('одновременные расчёты и отмены: отменённые ставки не засчитаны ни при каком порядке', async () => {
-    const events = Array.from({ length: 200 }, (_, i) => {
+  it('расчёты, отмены и дубли вперемешку: у каждого игрока верные очки при любом порядке', async () => {
+    // 300 ставок трёх игроков, каждая третья отменена, все события пришли дважды.
+    const expected: Record<string, number> = { alice: 0, bob: 0, carol: 0 };
+    const events = Array.from({ length: 300 }, (_, i) => {
+      const playerId = Object.keys(expected)[i % 3];
       const settledAt = new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString();
-      const event = [() => settle(`b${i}`, '7', { settledAt })];
-      return i % 2 ? [...event, () => rollback(`b${i}`)] : event;
+      const isEuro = i % 2 === 0;
+      const isCancelled = i % 9 < 3;
+      const send = () =>
+        settle(`b${i}`, '100', { playerId, settledAt, currency: isEuro ? 'EUR' : 'USD' });
+      if (!isCancelled) {
+        expected[playerId] += isEuro ? 108 : 100;
+      }
+      return isCancelled ? [send, () => rollback(`b${i}`)] : [send];
     }).flat();
-    events.sort(() => Math.random() - 0.5);
+    const shuffled = [...events, ...events]
+      .map((send) => ({ send, order: Math.random() }))
+      .sort((a, b) => a.order - b.order);
 
-    await Promise.all(events.map((send) => send()));
-    expect((await score()).points).toBe(100 * 7);
+    await Promise.all(shuffled.map(({ send }) => send()));
+    for (const [playerId, points] of Object.entries(expected)) {
+      expect((await score(playerId)).points).toBe(points);
+    }
   });
 
   it('две отмены одновременно: время набора очков считается по свежим данным', async () => {

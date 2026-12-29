@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
+import { LEADERBOARD_DB } from '../database/database.module.js';
 
 const TOP_SIZE = 100;
 
@@ -25,7 +26,7 @@ interface Row {
 /** Порядок рейтинга: больше очков, затем кто набрал их раньше, затем playerId. */
 @Injectable()
 export class LeaderboardService {
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  constructor(@InjectDataSource(LEADERBOARD_DB) private readonly dataSource: DataSource) {}
 
   async getLeaderboard(playerId?: string): Promise<Leaderboard> {
     // Оба запроса видят один снимок базы, поэтому место игрока всегда совпадает с топом.
@@ -70,7 +71,7 @@ export class LeaderboardService {
   }
 }
 
-// PostgreSQL возвращает bigint строкой.
+// PostgreSQL возвращает bigint строкой. В number он помещается без потерь: очки за ставку ограничены.
 function toEntry(row: Row): LeaderboardEntry {
   return {
     position: Number(row.position),

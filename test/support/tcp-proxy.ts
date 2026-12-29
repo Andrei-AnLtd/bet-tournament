@@ -5,6 +5,7 @@ export class TcpProxy {
   private server?: Server;
   private readonly sockets = new Set<Socket>();
   private port = 0;
+  private frozen = false;
 
   constructor(private readonly target: { host: string; port: number }) {}
 
@@ -21,10 +22,25 @@ export class TcpProxy {
         });
       }
       client.pipe(upstream).pipe(client);
+      if (this.frozen) {
+        client.pause();
+        upstream.pause();
+      }
     });
     await new Promise<void>((resolve) => this.server!.listen(this.port, '127.0.0.1', resolve));
     this.port = (this.server.address() as AddressInfo).port;
     return this.port;
+  }
+
+  /** Соединения остаются открытыми, но данные не идут: так выглядит зависшая база. */
+  freeze(): void {
+    this.frozen = true;
+    this.sockets.forEach((socket) => socket.pause());
+  }
+
+  unfreeze(): void {
+    this.frozen = false;
+    this.sockets.forEach((socket) => socket.resume());
   }
 
   async stop(): Promise<void> {

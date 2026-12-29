@@ -13,6 +13,9 @@ import {
 } from './bet-event.js';
 import { calculatePoints } from './points.js';
 
+/** Выигрыш больше миллиарда долларов - это ошибка источника, а не удача. */
+const MAX_POINTS_PER_BET = 1_000_000_000;
+
 /**
  * Начисляет и снимает очки. Каждое событие обрабатывается в одной транзакции.
  *
@@ -42,6 +45,9 @@ export class BetsService {
     }
     const basis = this.config.get('POINTS_BASIS', { infer: true });
     const points = calculatePoints({ ...bet, usdRate, basis });
+    if (Number(points) > MAX_POINTS_PER_BET) {
+      throw new InvalidEventError(`Слишком большой выигрыш: ${bet.winAmount} ${bet.currency}`);
+    }
 
     await this.dataSource.transaction(async (tx) => {
       // Новая это ставка или повтор, решает первичный ключ, даже если события пришли одновременно.
@@ -116,10 +122,13 @@ export class BetsService {
     );
   }
 
-  /** Тот же betId с другими данными - не повтор доставки, а ошибка источника. */
+  /**
+   * Тот же betId с другими данными - не повтор доставки, а ошибка источника.
+   * Если отмена пришла раньше расчёта, данных ставки ещё нет и сравнивать не с чем.
+   */
   private async assertSameBet(tx: EntityManager, bet: BetSettled): Promise<void> {
     const [saved]: { same: boolean }[] = await tx.query(
-      `SELECT status = 'rolled_back' OR (
+      `SELECT player_id IS NULL OR (
                 player_id = $2 AND currency = $3 AND stake = $4
                 AND win_amount = $5 AND settled_at = $6
               ) AS same
@@ -127,7 +136,7 @@ export class BetsService {
       [bet.betId, bet.playerId, bet.currency, bet.stake, bet.winAmount, bet.settledAt],
     );
     if (!saved.same) {
-      throw new InvalidEventError(`Ставка ${bet.betId} уже рассчитана с другими данными`);
+      throw new InvalidEventError(`Ставка ${bet.betId} уже сохранена с другими данными`);
     }
   }
 }

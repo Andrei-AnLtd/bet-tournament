@@ -4,6 +4,7 @@ import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { ConsumeMessage } from 'amqplib';
 import type { DataSource } from 'typeorm';
+import { isDatabaseFault, isInvalidData } from '../database/errors.js';
 import { BET_ROLLBACK, BET_SETTLED, InvalidEventError, parseBetEvent } from './bet-event.js';
 import { BetsService } from './bets.service.js';
 import { BETS_EXCHANGE, BETS_QUEUE, DEAD_LETTER_EXCHANGE } from './topology.js';
@@ -15,7 +16,7 @@ const RETRY_DELAY_MS = 1000;
  * Читает события из очереди и решает судьбу каждого сообщения:
  *   обработано                      - подтверждаем (уже после коммита в базе);
  *   событие неверное                - сразу в очередь ошибок;
- *   база недоступна                 - возвращаем в очередь, пока база не вернётся;
+ *   база не работает                - возвращаем в очередь, пока база не вернётся;
  *   неожиданная ошибка              - несколько попыток, затем в очередь ошибок.
  */
 @Injectable()
@@ -49,11 +50,11 @@ export class BetsConsumer implements OnModuleDestroy {
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
 
-        if (error instanceof InvalidEventError) {
+        if (error instanceof InvalidEventError || isInvalidData(error)) {
           return this.moveToDeadLetter(message, reason);
         }
-        if (!(await this.isDatabaseAvailable())) {
-          this.logger.warn(`База недоступна, событие вернётся в очередь: ${reason}`);
+        if (isDatabaseFault(error) || !(await this.isDatabaseAvailable())) {
+          this.logger.warn(`База не работает, событие вернётся в очередь: ${reason}`);
           await this.pause();
           return new Nack(true);
         }
