@@ -5,8 +5,9 @@ services:
       POSTGRES_USER: tournament
       POSTGRES_PASSWORD: tournament
       POSTGRES_DB: tournament
+    # 127.0.0.1: порты видны только на этом компьютере, а localhost не зависает в Docker Desktop на Windows.
     ports:
-      - '5432:5432'
+      - '127.0.0.1:5432:5432'
     volumes:
       - postgres-data:/var/lib/postgresql
     healthcheck:
@@ -23,8 +24,8 @@ services:
       RABBITMQ_DEFAULT_USER: tournament
       RABBITMQ_DEFAULT_PASS: tournament
     ports:
-      - '5672:5672'
-      - '15672:15672'
+      - '127.0.0.1:5672:5672'
+      - '127.0.0.1:15672:15672'
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
     healthcheck:
@@ -43,7 +44,7 @@ services:
       RABBITMQ_URL: amqp://tournament:tournament@rabbitmq:5672
       POINTS_BASIS: ${POINTS_BASIS:-win_amount}
     ports:
-      - '3000:3000'
+      - '127.0.0.1:3000:3000'
     depends_on:
       postgres:
         condition: service_healthy
