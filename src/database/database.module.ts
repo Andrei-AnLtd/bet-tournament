@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import type { Config } from '../config/config.js';
 import { InitSchema1767000000000 } from './migrations/1767000000000-init-schema.js';
+import { closeOnQueryTimeout, STATEMENT_TIMEOUT_MS } from './query-timeout.js';
 
 /** Separate connections for reading the leaderboard. */
 export const LEADERBOARD_DB = 'leaderboard';
@@ -13,8 +14,8 @@ const connectionOptions = (config: ConfigService<Config, true>) => ({
   // At least as many as the events processed at the same time (prefetchCount).
   poolSize: 10,
   connectTimeoutMS: 5000,
-  // If the database hangs, the query fails instead of waiting forever.
-  extra: { query_timeout: 5000 },
+  // If the database hangs, queries fail instead of waiting forever.
+  extra: { statement_timeout: STATEMENT_TIMEOUT_MS, onConnect: closeOnQueryTimeout },
 });
 
 /**

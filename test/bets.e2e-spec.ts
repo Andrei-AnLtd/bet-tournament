@@ -76,6 +76,12 @@ describe('scoring', () => {
     expect((await score()).points).toBe(0);
   });
 
+  it('does not change the time the score was reached for a bet without points', async () => {
+    await settle('b1', '10', { settledAt: '2026-01-15T10:00:00Z' });
+    await settle('b2', '0.99', { settledAt: '2026-01-15T18:00:00Z' });
+    expect(await score()).toEqual({ points: 10, reachedAt: '2026-01-15T10:00:00.000Z' });
+  });
+
   it('counts only the profit in net_win mode', async () => {
     await settle('b1', '1010', { stake: '1000' }, createService('net_win', '1.08'));
     expect((await score()).points).toBe(10);
@@ -143,6 +149,14 @@ describe('rollback', () => {
     await rollback('b1');
     await settle('b2', '10', { settledAt: '2026-01-15T09:00:00Z' });
     expect(await score()).toEqual({ points: 10, reachedAt: '2026-01-15T09:00:00.000Z' });
+  });
+
+  it('ignores bets without points when it restores the time', async () => {
+    await settle('b1', '10', { settledAt: '2026-01-15T10:00:00Z' });
+    await settle('b2', '10', { settledAt: '2026-01-15T12:00:00Z' });
+    await settle('b3', '0.99', { settledAt: '2026-01-15T18:00:00Z' });
+    await rollback('b2');
+    expect(await score()).toEqual({ points: 10, reachedAt: '2026-01-15T10:00:00.000Z' });
   });
 
   it('is final: settling the bet again does not return the points', async () => {

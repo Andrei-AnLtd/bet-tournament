@@ -7,7 +7,7 @@ import type { DataSource } from 'typeorm';
 import { isDatabaseFault, isInvalidData } from '../database/errors.js';
 import { BET_ROLLBACK, BET_SETTLED, InvalidEventError, parseBetEvent } from './bet-event.js';
 import { BetsService } from './bets.service.js';
-import { BETS_EXCHANGE, BETS_QUEUE, DEAD_LETTER_EXCHANGE } from './topology.js';
+import { BETS_EXCHANGE, BETS_QUEUE, DEAD_LETTER_EXCHANGE, DEAD_LETTER_QUEUE } from './topology.js';
 
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 1000;
@@ -71,14 +71,18 @@ export class BetsConsumer implements OnModuleDestroy {
   }
 
   private async moveToDeadLetter(message: ConsumeMessage, reason: string): Promise<void> {
-    this.logger.error(
-      `Event ${message.fields.routingKey} moved to the dead-letter queue: ${reason}`,
-    );
+    // RabbitMQ confirms a message even if no queue receives it, so make sure the queue still exists.
+    await this.rabbit.channel.assertQueue(DEAD_LETTER_QUEUE, { durable: true });
+    await this.rabbit.channel.bindQueue(DEAD_LETTER_QUEUE, DEAD_LETTER_EXCHANGE, '');
+
     // publish waits for the broker to confirm, and only then is the original message removed from the queue.
     await this.rabbit.publish(DEAD_LETTER_EXCHANGE, message.fields.routingKey, message.content, {
       persistent: true,
       headers: { 'x-error': reason.slice(0, 1000) },
     });
+    this.logger.error(
+      `Event ${message.fields.routingKey} moved to the dead-letter queue: ${reason}`,
+    );
   }
 
   private async isDatabaseAvailable(): Promise<boolean> {

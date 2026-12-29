@@ -3,7 +3,7 @@ import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { connect as connectRabbit } from 'amqplib';
 import request from 'supertest';
-import type { DataSource, EntityManager } from 'typeorm';
+import { EntityManager, type DataSource } from 'typeorm';
 import { inject, vi } from 'vitest';
 import { BET_ROLLBACK, BET_SETTLED } from '../src/bets/bet-event.js';
 import { BetsService } from '../src/bets/bets.service.js';
@@ -188,16 +188,32 @@ it('read-only database: events wait instead of going to the dead-letter queue', 
   await eventually(async () => expect(await score()).toBe(40));
 });
 
-it('hung database: the leaderboard returns an error, the event is processed later', async () => {
+it('database hangs in the middle of a write: the leaderboard returns an error, no points are lost', async () => {
   await player(); // opens a connection in advance, so that it hangs rather than a new connection attempt
-  proxy.freeze();
-  const response = request(app.getHttpServer()).get('/leaderboard').timeout(15_000);
+  const manager = EntityManager.prototype as unknown as {
+    query: (...args: unknown[]) => Promise<unknown>;
+  };
+  const query = manager.query;
+  vi.spyOn(manager, 'query').mockImplementationOnce(function (this: unknown, ...args) {
+    proxy.freeze(); // the transaction is open, INSERT INTO bets is stuck on its way to the database
+    return query.apply(this, args);
+  });
   await publish(BET_SETTLED, settled('b1', '25'));
-  const { status } = await response;
+  await vi.waitFor(() => expect(manager.query).toHaveBeenCalled());
+  const response = request(app.getHttpServer())
+    .get('/leaderboard')
+    .timeout(20_000)
+    .then(({ status }) => status);
+  // Long enough for INSERT and ROLLBACK to time out and for the event to be delivered again.
+  await new Promise((resolve) => setTimeout(resolve, 13_000));
   proxy.unfreeze();
 
-  expect(status).toBe(500);
-  await eventually(async () => expect(await score()).toBe(25));
+  // A bet and its points are saved together, so there is no need to wait for the points.
+  await eventually(async () => {
+    expect(await db.query('SELECT bet_id FROM bets')).toHaveLength(1);
+  });
+  expect(await score()).toBe(25);
+  expect(await response).toBe(500);
   expect(await deadLetterCount()).toBe(0);
 });
 
@@ -253,6 +269,20 @@ it('a deleted queue is created again, consuming resumes', async () => {
     await publish(BET_SETTLED, settled('b1', '25')); // safe to repeat: the betId is the same
     expect(await score()).toBe(25);
   });
+});
+
+it('a deleted dead-letter queue is created again and keeps the event', async () => {
+  await rabbit.channel.deleteQueue(DEAD_LETTER_QUEUE);
+  await publish(BET_SETTLED, Buffer.from('{oops'));
+
+  // Checking a missing queue closes the channel, so use a separate connection.
+  const connection = await connectRabbit(inject('rabbitmqUrl'));
+  await eventually(async () => {
+    const channel = await connection.createChannel();
+    channel.on('error', () => undefined);
+    expect((await channel.checkQueue(DEAD_LETTER_QUEUE)).messageCount).toBe(1);
+  });
+  await connection.close();
 });
 
 // Must be the last test in the file: it stops the application.

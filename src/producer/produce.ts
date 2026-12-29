@@ -10,7 +10,8 @@ import { configSchema } from '../config/config.js';
 import type { Leaderboard } from '../leaderboard/leaderboard.service.js';
 import { bulkScenario, demoScenario, type ProducedEvent } from './scenarios.js';
 
-const TIMEOUT_MS = 60_000;
+/** Give up only if the points have not changed for this long: a slow service is not an error. */
+const STALL_TIMEOUT_MS = 60_000;
 
 const env = configSchema
   .pick({ RABBITMQ_URL: true, POINTS_BASIS: true })
@@ -54,12 +55,18 @@ async function publish(events: ProducedEvent[]): Promise<void> {
 
 /** Points must match twice in a row: this also catches a duplicate that is processed last. */
 async function waitForExpectedPoints() {
-  const deadline = Date.now() + TIMEOUT_MS;
   let previousMatched = false;
+  let previousState = '';
+  let changedAt = Date.now();
   for (;;) {
     const mismatches = await findMismatches();
     const matched = mismatches.length === 0;
-    if ((matched && previousMatched) || Date.now() > deadline) {
+    const state = JSON.stringify(mismatches);
+    if (state !== previousState) {
+      previousState = state;
+      changedAt = Date.now();
+    }
+    if ((matched && previousMatched) || Date.now() - changedAt > STALL_TIMEOUT_MS) {
       return mismatches;
     }
     previousMatched = matched;
